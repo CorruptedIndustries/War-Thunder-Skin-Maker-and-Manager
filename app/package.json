@@ -1,0 +1,41 @@
+{
+  "name": "hangar",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build"
+  },
+  "dependencies": {
+    "@fontsource/fira-sans-condensed": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/pt-sans": "^6.0.0",
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "three": "^0.188.0",
+    "three-mesh-bvh": "^0.10.1",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4",
+    "@types/node": "^22.12.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.0.3",
+    "puppeteer-core": "^25.3.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

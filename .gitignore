@@ -1,0 +1,19 @@
+/.cargo/
+target/
+node_modules/
+dist/
+*.log
+/research/out/
+/research/__pycache__/
+# Machine-specific browser launcher used by the checks
+app/scripts/_browser.mjs
+app/scripts/shots/
+/research/devdata/
+/app/src-tauri/gen/
+/HANDOFF.md
+/docs/journal/
+/Hangar*.exe
+/War Thunder Skin Maker*.exe
+/app/scripts/debug-*.mjs
+/app/.vite/
+/env.sh

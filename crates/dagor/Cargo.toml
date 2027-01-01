@@ -1,0 +1,12 @@
+[package]
+name = "dagor"
+description = "Read-only parsers for Dagor Engine resource packs (GRP models, DxP textures, binary BLK)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+oozextract = "0.5.8"
+zstd = "0.13"
+miniz_oxide = "0.8"
+thiserror = "2"

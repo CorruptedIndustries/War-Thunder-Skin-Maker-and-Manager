@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 410" width="1000" height="410">
+  <mask id="glass"><rect width="1000" height="410" fill="#fff"/><path id="canopy" d="M276 278C314 224 350 204 398 203C440 202 478 208 510 212C476 232 436 246 390 256C350 265 312 274 276 278z"/></mask>
+  <g fill="#fff" stroke="#fff" stroke-width="7" stroke-linejoin="round" mask="url(#glass)">
+    <path id="body" d="M18 396C98 348 170 312 238 281C284 210 338 178 396 176C450 174 500 185 550 187L690 166L800 158L846 184L720 264C646 304 606 324 548 334L384 364C262 388 130 404 18 396z"/>
+    <path id="far-fin" d="M620 182L652 14L702 10L724 174z"/>
+    <path id="near-fin" d="M720 192L836 22L882 18L812 178z"/>
+    <path id="tailplane" d="M780 190L862 158L990 182L960 204z"/>
+    <path id="wing" d="M560 254L716 192L990 254L934 294L600 282z"/>
+  </g>
+</svg>

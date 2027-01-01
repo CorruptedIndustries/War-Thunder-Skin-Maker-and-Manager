@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="268" height="28" viewBox="0 0 268 28" role="img" aria-label="Licence: PolyForm Noncommercial 1.0.0">
+  <clipPath id="r"><rect width="268" height="28" rx="5"/></clipPath>
+  <g clip-path="url(#r)"><rect width="268" height="28" fill="#2b3640"/><rect x="66" width="202" height="28" fill="#b8431f"/></g>
+  <g fill="#fff" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle"><text x="33" y="18.500">Licence</text><text x="167" y="18.500" font-weight="600">PolyForm Noncommercial 1.0.0</text></g>
+</svg>
