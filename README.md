@@ -14,6 +14,18 @@ Paint War Thunder aircraft in 3D, sit in the cockpit and tape a poster to the gl
 
 ![The view from the pilot's seat of an F/A-18C, with a poster taped to the canopy](docs/images/cockpit.jpg)
 
+## Manage the skins you already have
+
+Every skin you have installed, shown on its own aircraft. Filter by nation, search, sort by size, find the ones the game is not using, and delete what you no longer want.
+
+| Your library | Make skins smaller |
+|---|---|
+| <img src="docs/images/library.jpg" width="440" alt="The library: installed skins as small pictures, one of them shown on an F/A-18 beside the list"> | <img src="docs/images/compact.jpg" width="440" alt="A list of skins that can be made smaller, each with its size before and after"> |
+
+**Compact** finds textures that take more space than they need and lists what each skin would save before anything changes. In this library of 260 skins it found 72, for 1.1 GB in all. The skins keep their look, and the originals go to the Recycle Bin.
+
+## Everything it does
+
 - **Draw straight on the aircraft.** Brush, spray, eraser and colour picker work on the 3D model or on the flat texture. Paint crosses panel seams cleanly, a steady-hand setting smooths your lines, and Shift draws them straight.
 - **Layers that stay editable.** Reorder, rename, lock, hide, blend, and undo as far back as you like. Each layer can let the original panel lines and wear show through.
 - **Camouflage that ignores seams.** Blotches, splinter, digital, tiger, triangles and fades are worked out in 3D, so the pattern runs across wings and fuselage without a break.
@@ -28,7 +40,7 @@ Paint War Thunder aircraft in 3D, sit in the cockpit and tape a poster to the gl
 - **At home next to the game.** Laid out like the game's menus, with the research tree, the line-up and the aircraft standing in the game's own hangar: its map, light, weapon carts and crew, read from your installation, snow and Christmas tree included when it is the season.
 - **Pictures.** One key saves what you see at 2560 by 1440, ready for a post.
 - **Eight languages**: English, German, French, Spanish, Portuguese, Polish, Russian and Chinese. Each is one file in `app/src/lang`; add a file and it appears in the menu. No native speaker has checked the translations yet, so corrections are welcome.
-- **Your skins as pictures.** Every aircraft comes up wearing the skin you have selected in the game, with all the others beside it as small pictures. The library shows everything you have installed the same way: find skins by nation or aircraft, see which ones the game does not use and which take the most space, make them smaller without changing how they look, and delete them safely.
+- **Your skins as pictures.** Every aircraft comes up wearing the skin you have selected in the game, with all the others beside it as small pictures.
 
 Projects are saved as you work and stay editable: strokes and images are stored as positions on the aircraft, not as pixels, so the same project exports at 1K, 2K, 4K or 8K.
 
