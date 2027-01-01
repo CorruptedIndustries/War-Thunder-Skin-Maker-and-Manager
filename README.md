@@ -24,6 +24,12 @@ Every skin you have installed, shown on its own aircraft. Filter by nation, sear
 
 **Compact** finds textures that take more space than they need and lists what each skin would save before anything changes. In this library of 260 skins it found 72, for 1.1 GB in all. The skins keep their look, and the originals go to the Recycle Bin.
 
+## Browse WT Live
+
+Look through the skins people share on [WT Live](https://live.warthunder.com/) without leaving the app. Filter by nation, type, class or exact model, and turn a skin around in 3D before it goes into your game. The author's name and a link to the post stay with it.
+
+![WT Live inside the app: posts for the F/A-18D, most liked first, with the filters above them](docs/images/live.jpg)
+
 ## Everything it does
 
 - **Draw straight on the aircraft.** Brush, spray, eraser and colour picker work on the 3D model or on the flat texture. Paint crosses panel seams cleanly, a steady-hand setting smooths your lines, and Shift draws them straight.
@@ -35,7 +41,7 @@ Every skin you have installed, shown on its own aircraft. Filter by nation, sear
 - **Tape a picture up.** One button puts any picture on the canopy with strips of tape, on a piece of glass whose texture shows nowhere else you would see. White, silver, black or yellow tape, on two corners, four, or the top.
 - **Every aircraft and helicopter in the game**, about 1,500, with their names in your language. They are read from your own installation; none are bundled.
 - **Put it in the game** with one button. The app writes compressed DDS textures and the `.blk` file into `UserSkins`.
-- **Skins from WT Live, seen before they are installed.** Filter by nation, type, class and exact model, or search by aircraft, check which vehicles a skin is made for before you download it, turn it around in 3D, and install only the variants you want. The author's name and a link to the post stay with the skin.
+- **Skins from WT Live, checked before you download.** See which vehicles a skin is made for first, and install only the variants you want.
 - **On its own wheels.** The landing gear comes down as it does in the game, and a tail-dragger sits on its tail. Paint still goes onto the aircraft as it flies, with every door shut, so a pattern stays whole.
 - **At home next to the game.** Laid out like the game's menus, with the research tree, the line-up and the aircraft standing in the game's own hangar: its map, light, weapon carts and crew, read from your installation, snow and Christmas tree included when it is the season.
 - **Pictures.** One key saves what you see at 2560 by 1440, ready for a post.
