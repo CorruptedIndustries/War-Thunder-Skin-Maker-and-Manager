@@ -1,4 +1,6 @@
 /** Passes that draw into a texture. `flat` vertex shaders place each triangle where it sits in the texture. */
+import { REPEAT, TANK } from "./surface.ts";
+
 const HEAD = `precision highp float; precision highp int; precision highp sampler2D;`;
 
 export const QUAD_VS = `${HEAD}
@@ -8,6 +10,21 @@ void main() { vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1
 export const FLAT_VS = `${HEAD}
 in vec3 position; in vec3 normal; in vec2 uv; out vec3 vPos; out vec3 vNorm;
 void main() { vPos = position; vNorm = normal; gl_Position = vec4(uv * 2. - 1., 0., 1.); }`;
+
+/** A tank's camouflage where it lies in the tank's own texture. */
+export const PATTERN_VS = `${HEAD}
+in vec2 uv; in vec2 camo; out vec2 vCamo;
+void main() { vCamo = (camo - .5) * ${REPEAT.toFixed(3)} + .5; gl_Position = vec4(uv * 2. - 1., 0., 1.); }`;
+export const PATTERN_FS = `${HEAD}
+uniform sampler2D tCamo; in vec2 vCamo; out vec4 o; void main() { o = vec4(texture(tCamo, vCamo).rgb, 1.); }`;
+/** What a tank shows before anything is painted, before the corners are darkened; how dark they get is in the alpha. */
+export const GROUND_FS = `${HEAD}${TANK}
+uniform sampler2D tOwn; uniform sampler2D tPattern; uniform sampler2D tOffset; in vec2 vUv; out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); vec2 off = texelFetch(tOffset, p, 0).xy; vec4 own = texture(tOwn, vUv);
+  vec3 camo = off.x > 9000. ? vec3(.5) : texelFetch(tPattern, p + ivec2(off), 0).rgb; float dark = corner(own.a);
+  o = vec4(toScreen(min(mix(toLight(own.rgb) / dark, toLight(camo), own.a), 1.)), dark);
+}`;
 
 /** Seen from above: nose to the right, right wing down. */
 export const ABOVE_VS = `${HEAD}
@@ -92,12 +109,15 @@ void main() {
  */
 const LAYER_END = `
 uniform sampler2D tBase; uniform float detail; uniform float opacity; uniform vec4 finish;
+/** On a tank what is worn is in the alpha of its texture: there the paint is left out, as far as detail says. */
+uniform float wears;
 /** Where the tyres are, and whether this layer leaves them alone. */
 uniform sampler2D tKeep; uniform float keep;
 vec4 layer(vec4 c, vec2 uv) {
   c *= 1. - keep * min(1., texture(tKeep, uv).r * 900.);
+  if (wears > 0.) c *= mix(1., smoothstep(.05, .4, texture(tBase, uv).a), detail);
   if (finish.a > 0.) return vec4(finish.rgb * c.a, c.a) * opacity;
-  if (detail > 0.) {
+  if (detail > 0. && wears == 0.) {
     // The same patch of aircraft at every texture size, so an export looks like the editor.
     vec3 near = texture(tBase, uv).rgb, wide = textureLod(tBase, uv, log2(float(textureSize(tBase, 0).x) / 64.)).rgb;
     const vec3 L = vec3(.299, .587, .114);
@@ -200,6 +220,23 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy); vec2 off = texelFetch(tOffset, p, 0).xy;
   if (off.x > 9000.) discard;
   o = layer(texelFetch(tPaint, p + ivec2(off), 0), vUv);
+}`;
+
+/** The paint of a tank by itself has nothing under it to darken or tint, so what the tank shows is brought along. The layer's own share stays. */
+export const OVERLAY_FS = `${HEAD}
+uniform sampler2D tUnder; uniform sampler2D tLayer; uniform sampler2D tGround; uniform int mode; out vec4 o;
+float lum(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+vec3 fit(vec3 c) { float l = lum(c), n = min(c.r, min(c.g, c.b)), x = max(c.r, max(c.g, c.b)); if (n < 0.) c = l + (c - l) * l / (l - n); if (x > 1.) c = l + (c - l) * (1. - l) / (x - l); return c; }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 u = texelFetch(tUnder, p, 0), l = texelFetch(tLayer, p, 0);
+  if (l.a <= 0.) discard;
+  vec3 c = l.rgb / l.a, b = u.rgb + texelFetch(tGround, p, 0).rgb * (1. - u.a), r;
+  if (mode == 0) r = mix(2. * b * c, 1. - 2. * (1. - b) * (1. - c), step(.5, b));
+  else if (mode == 1) r = fit(c + lum(b) - lum(c));
+  else if (mode == 2) r = b * c;
+  else if (mode == 3) r = b + c - b * c;
+  else r = min(b + c, 1.);
+  o = vec4(r * l.a, l.a) + u * (1. - l.a);
 }`;
 
 /** Blend modes the graphics card cannot do by itself: they need to see what is underneath. */

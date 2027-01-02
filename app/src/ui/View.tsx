@@ -20,14 +20,14 @@ export const showFile = (path: string) => { if (desktop) void import("@tauri-app
 const LIGHTS = ["studio", "day", "dusk"] as const;
 
 /** Switches for how the aircraft is shown. */
-export function ViewTools({ name, bare }: { name: string; /** Without the name and the light, where a screen has its own. */ bare?: boolean }) {
+export function ViewTools({ name, bare, tank }: { name: string; /** It has no wheels to fold. */ tank?: boolean; /** Without the name and the light, where a screen has its own. */ bare?: boolean }) {
   // Where typing starts a search, letters are not shortcuts.
   const key = (k: string) => (bare ? undefined : k);
   const t = useText(), named = useApp((s) => s.named), wheels = useApp((s) => s.wheels), turning = useApp((s) => s.turning), light = useApp((s) => s.lighting), winter = useApp((s) => s.winter) ?? snowy(), show = useApp((s) => s.show);
   return (
     <div className="view-tools" role="toolbar" aria-label={t("view")}>
       {!bare && <IconButton icon="name" label={t("named")} keys="N" on={named} onClick={() => show({ named: !named })} />}
-      <IconButton icon="wheels" label={t("wheels")} keys={key("W")} on={wheels} onClick={() => show({ wheels: !wheels })} />
+      {!tank && <IconButton icon="wheels" label={t("wheels")} keys={key("W")} on={wheels} onClick={() => show({ wheels: !wheels })} />}
       <IconButton icon="turning" label={t("turning")} keys={key("T")} on={turning} onClick={() => show({ turning: !turning })} />
       {!bare && <IconButton icon="light" label={`${t("light")}: ${t(light)}`} keys="L" onClick={() => useApp.getState().setLight(LIGHTS[(LIGHTS.indexOf(light) + 1) % 3])} />}
       {bare && <IconButton icon="snow" label={t("winter")} on={winter} onClick={() => { useApp.setState({ winter: !winter }); keep("winter", !winter); }} />}

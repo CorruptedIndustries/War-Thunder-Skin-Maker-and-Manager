@@ -18,10 +18,10 @@ import { aim, give, nest, prepare } from "./shadow.ts";
 import { fillOf, Sky, skyLight, WEATHER } from "./sky.ts";
 import { places, stance, type Stance } from "./stand.ts";
 import { Seat, SPOTS } from "./seat.ts";
-import { glassMaterial, keepShare, mirrorMaterial, paneMaterial, screenMaterial, skinMaterial, windowMaterial } from "./surface.ts";
+import { glassMaterial, keepShare, mirrorMaterial, paneMaterial, screenMaterial, skinMaterial, TANK, windowMaterial, type Under } from "./surface.ts";
 import { fromSkin, packed as stored, stock } from "./textures.ts";
 import { GAME_CURVE } from "./tone.ts";
-import { inside as isInside, type Coat, type Decal, type Layer, type Project, type Stroke, type Vec3 } from "./types.ts";
+import { inside as isInside, OVER, type Coat, type Decal, type Layer, type Project, type Stroke, type Vec3 } from "./types.ts";
 
 Mesh.prototype.raycast = acceleratedRaycast;
 
@@ -37,11 +37,13 @@ export type Brush = { color: string; radius: number; hardness: number; opacity: 
 /** Measured from the model, in metres. */
 /** The aircraft from above, small, for layer pictures. `at` turns metres into its pixels. */
 export type Outline = { image: HTMLCanvasElement; at(x: number, z: number): [number, number]; scale: number; mid: number };
-export type Facts = { length: number; span: number; height: number };
+export type Facts = { length: number; span: number; height: number; /** What is across is then its width. */ tank: boolean };
 export type PartInfo = { key: string; texture: string; role: Role; size: number; visible: boolean; unlocked: boolean };
 
 /** `point` and `normal` are where paint goes, on the aircraft with its wheels folded; `seen` is where that place is on the screen now. */
 export type Hit = { set: PartSet; point: Vector3; normal: Vector3; uv: Vector2; seen: Vector3; facing: Vector3 };
+/** One texture to write: what is painted in place of the game's, or on a tank over it. */
+export type Sheet = { texture: string; size: number; over: boolean };
 type Piece = { set: PartSet; mesh: Mesh; canvas: Canvas | null; normals: WebGLRenderTarget | null; base: WebGLRenderTarget | null; visible: boolean; unlocked: boolean; flat: Mesh | null; usage: ReturnType<Painter["usage"]> | null; stockSize: number;
   /** In the cockpit. Its game textures are shown as they are; what it takes to paint on it is made when somebody does. */
   inside?: boolean; make?: () => void; own?: { dispose(): void }[];
@@ -515,7 +517,7 @@ export class Stage {
   async load(project: Pick<Project, "model" | "base" | "layers"> & { vehicle?: string }, options: { preview?: boolean } = {}) {
     const id = ++this.loadId;
     this.loaded = "";
-    const model = readModel(await bytes("mesh", { model: project.model }));
+    const model = readModel(await bytes("mesh", { model: project.model, vehicle: project.vehicle }));
     if (id !== this.loadId) return;
     this.unload();
     this.model = model;
@@ -563,8 +565,10 @@ export class Stage {
       mesh.receiveShadow = false;
       return { set, mesh, canvas: null, normals: null, base: null, visible: true, unlocked: false, flat: null, usage: null, stockSize: 0 };
     }
-    const file = project.base?.files[set.texture];
-    const load = (name: string) => (project.base?.files[name] ? fromSkin(project.base.skin, project.base.files[name], project.base.live).catch(() => stock(name)) : stock(name));
+    if (set.camo) return this.armour(set, project, preview);
+    // Some skins of aircraft are written the way those of tanks are.
+    const file = (name: string) => project.base?.files[name] ?? project.base?.files[name + OVER];
+    const load = (name: string) => (file(name) ? fromSkin(project.base!.skin, file(name)!, project.base!.live).catch(() => stock(name)) : stock(name));
     const [color, packed] = await Promise.all([load(set.texture), set.normal ? load(set.normal).catch(() => null) : null]);
     const stockSize = Math.max(color.image.width, color.image.height);
     const limit = set.role === "body" ? (preview ? 2048 : 4096) : 1024;
@@ -579,7 +583,33 @@ export class Stage {
     mesh.renderOrder = 2;
     mesh.layers.set(LAYER.aircraft);
     mesh.castShadow = mesh.receiveShadow = true;
-    return { set, mesh, canvas, normals, base, visible: set.role !== "stores", unlocked: set.role === "body", flat: null, usage: null, stockSize: file ? stockSize : stockSize };
+    return { set, mesh, canvas, normals, base, visible: set.role !== "stores", unlocked: set.role === "body", flat: null, usage: null, stockSize };
+  }
+
+  /** A part of a tank. Its own texture stays as it is; the canvas begins empty and lies over that and over the camouflage, as in the game. */
+  private async armour(set: PartSet, project: Pick<Project, "base">, preview: boolean): Promise<Piece> {
+    const own: { dispose(): void }[] = [], base = project.base;
+    const open = async (name: string) => {
+      const from = base?.files[name];
+      if (from) { const t = await fromSkin(base.skin, from, base.live).catch(() => null); if (t) { const size = Math.max(t.image.width, t.image.height), r = this.painter.resample(t, Math.min(4096, size)); t.dispose(); own.push(r); return { texture: r.texture as Texture, size }; } }
+      const t = await stored(name); own.push(t); return { texture: t as Texture, size: Math.max(t.image.width, t.image.height) };
+    };
+    const over = base?.files[set.texture + OVER];
+    const [color, relief, camo, ao, laid] = await Promise.all([open(set.texture), set.normal ? open(set.normal).catch(() => null) : null, open(set.camo!), set.ao ? open(set.ao).catch(() => null) : null, over ? fromSkin(base!.skin, over, base!.live).catch(() => null) : null]);
+    const stockSize = Math.max(color.size, laid ? Math.max(laid.image.width, laid.image.height) : 0), limit = set.role === "body" ? (preview ? 2048 : 4096) : 1024;
+    // Looked at without a skin there is no paint at all, and nothing to keep room for.
+    const size = preview && !laid ? 16 : Math.max(256, Math.min(limit, stockSize));
+    const under: Under = { own: color.texture, camo: camo.texture, ao: ao?.texture }, skin = laid && this.painter.resample(laid, size);
+    laid?.dispose();
+    if (skin) own.push(skin);
+    const canvas = this.painter.create(set, skin?.texture ?? this.painter.clean, size, relief?.texture ?? null, under);
+    const mesh = new Mesh(this.viewGeometry(set), skinMaterial(canvas.out.texture, relief?.texture ?? null, set, under));
+    mesh.renderOrder = 2;
+    mesh.layers.set(LAYER.aircraft);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return { set, mesh, canvas, normals: null, base: null, visible: set.role !== "stores", stockSize, own, flat: null, usage: null,
+      // What comes with a modification is out of sight here, and takes the paint all the same: in a battle it may be there.
+      unlocked: set.role === "body" || (set.role === "stores" && !!set.army) };
   }
 
   // ---- the cockpit -----------------------------------------------------------------------------------------------
@@ -763,7 +793,15 @@ export class Stage {
     g.setAttribute("position", down?.position ?? set.geometry.getAttribute("position"));
     g.setAttribute("normal", down?.normal ?? set.geometry.getAttribute("normal"));
     g.setAttribute("uv", set.geometry.getAttribute("uv"));
-    g.setIndex(set.geometry.index);
+    if (set.camo) g.setAttribute("camo", set.geometry.getAttribute("camo"));
+    const all = set.geometry.index!, shown = set.parts.filter((p) => !p.hidden);
+    if (shown.length && shown.length < set.parts.length) {
+      const index = new Uint32Array(shown.reduce((n, p) => n + p.count, 0)), from = all.array as Uint32Array;
+      shown.reduce((at, p) => (index.set(from.subarray(p.start, p.start + p.count), at), at + p.count), 0);
+      g.setIndex(new BufferAttribute(index, 1));
+      return g;
+    }
+    g.setIndex(all);
     // Same triangles, so the search tree made while reading the model serves here too.
     if (!down) g.boundsTree = set.geometry.boundsTree;
     return g;
@@ -790,6 +828,8 @@ export class Stage {
   }
   /** The surroundings are still on their way. */
   get busy() { return this.floor instanceof Airfield && !this.floor.complete; }
+  /** Whether what is shown stands on tracks or wheels of its own, and is painted over a camouflage. */
+  get tank() { return !!this.model?.tank; }
   /** Whether this aircraft has wheels to let out. */
   get geared() { return !!this.model?.gear; }
 
@@ -811,7 +851,7 @@ export class Stage {
     this.lean(up ? s.tilt : 0);
     const under = up ? s.y + Math.tan(s.tilt) * (x - s.x) : 0;
     if (this.setting === "game") {
-      this.floor = new Airfield(length, span, up ? under : min[1] - big * 0.075, x, this.lighting, { renderer: this.renderer, prepare: this.warm, rehearse: this.rehearse }, (all) => { if (this.floor instanceof Airfield) this.settle(this.floor.group); this.touchShadows(); if (all) { this.mirrorDue = false; this.dissolve = 16; this.host.dataset.scene = "whole"; } }, model.name);
+      this.floor = new Airfield(length, span, up ? under : min[1] - big * 0.075, x, this.lighting, { renderer: this.renderer, prepare: this.warm, rehearse: this.rehearse }, (all) => { if (this.floor instanceof Airfield) this.settle(this.floor.group); this.touchShadows(); if (all) { this.mirrorDue = false; this.dissolve = 16; this.host.dataset.scene = "whole"; } }, model.name, model.tank);
       this.sunlight(x, (min[1] + max[1]) / 2, big);
     } else {
       this.floor = new Floor(length, span, up ? under : min[1] - height * 0.1, x);
@@ -831,9 +871,10 @@ export class Stage {
     if (this.floor instanceof Floor) this.floor.shadow(shape.image, shape.mid, shape.scale);
     else { this.bare(); this.place(); }
     // Standing, its height is what a tape measure would say.
-    let tall = height;
-    if (up) { tall = 0; for (const q of model.sets) if (q.role !== "stores") { const P = places(q, this.wheels), c = Math.cos(s.tilt), n = Math.sin(s.tilt); for (let i = 0; i < P.count; i += 3) tall = Math.max(tall, (P.getY(i) - s.y) * c - (P.getX(i) - s.x) * n); } }
-    this.on.facts({ length, span, height: tall }, shape);
+    let tall = model.tank ? max[1] - s.y : height;
+    // The box of a tank leaves its aerials out; its corners do not.
+    if (up && !model.tank) { tall = 0; for (const q of model.sets) if (q.role !== "stores") { const P = places(q, this.wheels), c = Math.cos(s.tilt), n = Math.sin(s.tilt); for (let i = 0; i < P.count; i += 3) tall = Math.max(tall, (P.getY(i) - s.y) * c - (P.getX(i) - s.x) * n); } }
+    this.on.facts({ length, span, height: tall, tank: !!model.tank }, shape);
   }
 
   /** Turn the horizon, the light and the way the camera keeps upright. */
@@ -1394,13 +1435,15 @@ export class Stage {
     cam.updateProjectionMatrix();
     // The texture already holds screen colours, so it is shown as it is.
     const sheet = (this.sheet ??= new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({
-      side: DoubleSide, uniforms: { t: { value: null } },
+      side: DoubleSide, uniforms: { t: { value: null }, ground: { value: null }, tank: { value: false } },
       vertexShader: "varying vec2 u; void main() { u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-      fragmentShader: "uniform sampler2D t; varying vec2 u; void main() { gl_FragColor = vec4(texture2D(t, u).rgb, 1.); }",
+      fragmentShader: `uniform sampler2D t; uniform sampler2D ground; uniform bool tank; varying vec2 u; ${TANK}
+        void main() { vec4 c = texture2D(t, u); if (tank) { vec4 g = texture2D(ground, u); c.rgb = toScreen(toLight(min(c.rgb + g.rgb * (1. - c.a), 1.)) * g.a); } gl_FragColor = vec4(c.rgb, 1.); }`,
     })));
     // The plane's own v runs up; the texture's runs down.
     sheet.position.set(0.5, 0.5, 0); sheet.scale.set(1, 1, 1);
-    (sheet.material as ShaderMaterial).uniforms.t.value = p.canvas.out.texture;
+    const shown = (sheet.material as ShaderMaterial).uniforms, ground = this.painter.ground(p.canvas);
+    shown.t.value = p.canvas.out.texture; shown.ground.value = ground; shown.tank.value = !!ground;
     this.flatScene.add(sheet);
     let wire = this.wires.get(p.set.key);
     if (!wire || wire.userData.set !== p.set) {
@@ -1566,32 +1609,33 @@ export class Stage {
   /** Textures that have something painted on them, with their stock size. */
   painted() {
     this.composeDirty();
-    const names = new Map<string, { texture: string; keys: string[]; size: number }>();
-    for (const p of this.pieces) if (p.canvas && this.keys(p).some((k) => touches(this.layers, k))) {
-      const e = names.get(p.set.texture) ?? { texture: p.set.texture, keys: [], size: p.stockSize };
-      e.keys.push(p.set.key);
-      names.set(p.set.texture, e);
-    }
+    const names = new Map<string, Sheet>();
+    // A tank's grilles may share the hull's texture without wearing camouflage: then there are two things to write.
+    for (const p of this.pieces) if (p.canvas && this.keys(p).some((k) => touches(this.layers, k))) { const over = !!p.canvas.under; names.set(p.set.texture + (over ? OVER : ""), { texture: p.set.texture, size: p.stockSize, over }); }
     return [...names.values()];
   }
 
   /** Surface textures whose finish was changed. */
   finished() {
-    const names = new Map<string, { texture: string; size: number }>();
-    for (const p of this.pieces) if (p.canvas?.surface && p.set.normal && this.keys(p).some((k) => touches(this.layers, k, true))) names.set(p.set.normal, { texture: p.set.normal, size: p.stockSize });
+    const names = new Map<string, Sheet>();
+    for (const p of this.pieces) if (p.canvas?.surface && p.set.normal && this.keys(p).some((k) => touches(this.layers, k, true))) names.set(p.set.normal, { texture: p.set.normal, size: p.stockSize, over: false });
     return [...names.values()];
   }
 
+  /** The camouflages that show between the paint of a tank. What its guns and baggage wear is not one. */
+  camouflages() { return [...new Set(this.pieces.filter((p) => p.set.army).map((p) => p.set.camo!))]; }
+
   /** Redraw one texture from its layers at the size asked for, starting from the game's full-size original. */
-  async render(texture: string, size: number, base: Project["base"], surface = false) {
-    const sets = this.pieces.filter((p) => p.canvas && (surface ? p.set.normal : p.set.texture) === texture);
+  async render({ texture, over }: Sheet, size: number, base: Project["base"], surface = false) {
+    const sets = this.pieces.filter((p) => p.canvas && (surface ? p.set.normal === texture : p.set.texture === texture && !!p.canvas.under === over));
     const open = (name: string) => (base?.files[name] ? fromSkin(base.skin, base.files[name]) : stock(name));
     const at = async (name: string) => { const t = await open(name), r = this.painter.resample(t, size); t.dispose(); return r; };
-    let ground = await at(texture), px = new Uint8Array();
+    const bare = () => this.painter.resample(this.painter.clean, size);
+    let ground = over ? (base?.files[texture + OVER] ? await at(texture + OVER) : bare()) : await at(texture), px = new Uint8Array();
     // Two materials can share one texture; each adds its own triangles on top of the last.
     for (const p of sets) {
-      const color = surface ? await at(p.set.texture) : ground;
-      const c = this.painter.create(p.set, color.texture, size, surface ? ground.texture : null);
+      const under = p.canvas!.under, color = !surface ? ground : under ? bare() : await at(p.set.texture);
+      const c = this.painter.create(p.set, color.texture, size, surface ? ground.texture : null, under);
       c.extra = p.canvas?.extra;
       this.painter.compose(c, this.layers);
       if (surface && !c.finished) { this.painter.dispose(c); color.dispose(); continue; }

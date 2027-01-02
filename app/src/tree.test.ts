@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Vehicle } from "./api.ts";
 import { layout, matcher, tagsFor } from "./tree.ts";
 
-const v = (id: string, o: Partial<Vehicle> = {}): Vehicle => ({ id, name: id, short: id.toUpperCase().replaceAll("_", "-"), nation: "japan", kind: "aviation", rank: 1, model: id, br: [1, 1, 1], special: "", column: 0, order: 0, group: "", group_name: "", spot: null, after: "", pictured: true, ...o });
+const v = (id: string, o: Partial<Vehicle> = {}): Vehicle => ({ id, file: id, name: id, short: id.toUpperCase().replaceAll("_", "-"), nation: "japan", kind: "aviation", rank: 1, model: id, br: [1, 1, 1], special: "", column: 0, order: 0, group: "", group_name: "", spot: null, after: "", pictured: true, ...o });
 
 test("ranks are as tall as their fullest column, premium columns go last", () => {
   const t = layout([
@@ -31,4 +31,15 @@ test("posts are matched to aircraft by any spelling", () => {
   expect(m(post("Liberalio for the Su-30SM!")).likely).toBe(true);
   expect(m(post("", "[Liberalio][F35][E4.5].zip"))).toEqual({ list: [], likely: true });
   expect(m(post("T80BVRM", "ussr_t_80bv_rm.zip")).likely).toBe(false);
+});
+
+test("tanks go by all of their name, not by its first word", () => {
+  const army = (id: string, short: string) => v(id, { short, kind: "army" }), fleet = [army("germ_leopard_2a6", "Leopard 2A6"), army("jp_type_90b", "Type 90 (B)"), army("uk_challenger_ii", "Challenger 2"), army("germ_pzkpfw_vi_ausf_b_tiger_iih", "Tiger II (H)"), v("f_16a", { short: "F-16A" })], m = matcher(fleet);
+  expect(tagsFor(fleet[0])).toEqual(["germ_leopard_2a6", "germleopard2a6", "leopard_2a6", "leopard2a6"]);
+  const ids = (text: string, file = "x.zip", tags: string[] = []) => m({ text, file, tags }).list.map((x) => x.id);
+  expect(ids("My Leopard 2A6 in winter paint")).toEqual(["germ_leopard_2a6"]);
+  expect(ids("", "Leopard_2A6_Mon3tr.zip")).toEqual(["germ_leopard_2a6"]);
+  expect(ids("A new type of leopard skin, a challenger to all")).toEqual([]);
+  expect(ids("", "x.zip", ["uk_challenger_ii"])).toEqual(["uk_challenger_ii"]);
+  expect(ids("Tiger II (H) of the 503rd, with an F-16A")).toEqual(["f_16a", "germ_pzkpfw_vi_ausf_b_tiger_iih"]);
 });

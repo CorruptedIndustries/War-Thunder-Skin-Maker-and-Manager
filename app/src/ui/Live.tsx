@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, desktop, type Contents, type Post, type Replace, type Skin, type Vehicle } from "../api.ts";
-import { NONE, offered, picksAircraft, short } from "../filters.ts";
+import { filesOf } from "../engine/types.ts";
+import { NONE, offered, picksShown, short } from "../filters.ts";
 import { useText } from "../i18n.ts";
 import { DRY, picture, useLive, type Sort } from "../live.ts";
 import { useApp } from "../state.ts";
@@ -85,7 +86,7 @@ function Detail({ p }: { p: Post }) {
     if (!pick || !v || !pick.vehicles.includes(vehicle)) { useApp.setState({ viewing: null }); return; }
     let on = true;
     call<Replace[]>("skin_map", { id: pick.id, vehicle, live: true }).then((map) => {
-      if (on) useApp.setState({ viewing: { key: `l:${p.id}:${pick.id}:${vehicle}`, model: v.model, name: v.short, base: { skin: pick.id, live: true, files: Object.fromEntries(map.map((r) => [r.from, r.to])) } } });
+      if (on) useApp.setState({ viewing: { key: `l:${p.id}:${pick.id}:${vehicle}`, model: v.model, vehicle: v.id, name: v.short, base: { skin: pick.id, live: true, files: filesOf(map) } } });
     }).catch(useApp.getState().fail);
     return () => { on = false; };
   }, [pick, vehicle]);
@@ -128,9 +129,9 @@ function Detail({ p }: { p: Post }) {
 export function LiveScreen() {
   const t = useText(), s = useLive(), vehicles = useApp((x) => x.vehicles), match = useMemo(() => matcher(vehicles), [vehicles]), end = useRef<HTMLDivElement>(null), scroll = useRef(0), box = useRef<HTMLElement>(null);
   const about = useMemo(() => new Map(s.posts.map((p) => [p.id, match(p)])), [s.posts, match]);
-  const tagged = s.tags.length > 0, shown = picksAircraft(s.only, tagged) ? s.posts.filter((p) => about.get(p.id)?.likely) : s.posts;
-  // Among tanks and ships, an aircraft's name on a card would only be a wrong guess.
-  const names = !["tank", "ship"].includes(s.only.vehicleType);
+  const tagged = s.tags.length > 0, shown = picksShown(s.only, tagged) ? s.posts.filter((p) => about.get(p.id)?.likely) : s.posts;
+  // Among ships, the name of something else on a card would only be a wrong guess.
+  const names = s.only.vehicleType !== "ship";
   useEffect(() => { if (s.page < 0 && !s.busy && !s.problem) void s.find(); void s.load(); }, []);
   useEffect(() => {
     if (s.open || !end.current) return;
@@ -148,7 +149,7 @@ export function LiveScreen() {
         <Segments label={t("sort")} value={s.sort} onChange={sort} options={[{ value: "created", label: t("sortNew") }, { value: "rating", label: t("sortRated") }, { value: "downloads", label: t("sortDownloads") }]} />
         {s.sort !== "created" && <Select label={t("period")} value={String(s.days)} onChange={(d) => void s.find({ days: Number(d) })} options={[{ value: "7", label: t("week") }, { value: "30", label: t("month") }, { value: "0", label: t("allTime") }]} />}
         {s.lists === "none"
-          ? !tagged && <Segments label={t("vehicles")} value={s.only.vehicleType === "all" ? "all" : "air"} onChange={(v) => s.choose("vehicleType", v === "air" ? "" : "all")} options={[{ value: "air", label: t("planes") }, { value: "all", label: t("everything") }]} />
+          ? !tagged && <Segments label={t("vehicles")} value={s.only.vehicleType === "all" ? "all" : "air"} onChange={(v) => s.choose("vehicleType", v === "air" ? "" : "all")} options={[{ value: "air", label: t("liveAir") }, { value: "all", label: t("everything") }]} />
           : s.lists ? <LiveFilters lists={s.lists} />
           // Their line is held while they are on the way, so the cards do not jump when they arrive.
           : <div className="live-filters" />}

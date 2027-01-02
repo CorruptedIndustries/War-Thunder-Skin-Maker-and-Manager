@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bytes, type ProjectInfo, type Vehicle } from "../api.ts";
-import { CELL, pictureOf, rating, ROMAN, useFlags, useNations, useSheet, type Sheet } from "../fleet.ts";
+import { CELL, isTank, KINDS, pictureOf, rating, ROMAN, useFlags, useNations, useSheet, type Sheet } from "../fleet.ts";
 import { useText } from "../i18n.ts";
 import { useApp } from "../state.ts";
 import { plain } from "../tree.ts";
@@ -13,7 +13,7 @@ import { ViewTools, viewKey } from "./View.tsx";
 export function Strip({ more, children }: { more: [string, string][]; children?: ReactNode }) {
   const t = useText(), f = useApp((s) => s.facts), loading = useApp((s) => !!s.progress), size = useApp((s) => Math.max(0, ...s.parts.filter((p) => p.role === "body").map((p) => p.size)));
   const m = (v?: number) => (v && !loading ? `${v.toFixed(1)} m` : "–");
-  const cells: [string, string][] = [...more, [t("length"), m(f?.length)], [t("span"), m(f?.span)], [t("height"), m(f?.height)], [t("texture"), size && !loading ? `${size} px` : "–"]];
+  const cells: [string, string][] = [...more, [t("length"), m(f?.length)], [t(f?.tank ? "width" : "span"), m(f?.span)], [t("height"), m(f?.height)], [t("texture"), size && !loading ? `${size} px` : "–"]];
   return <div className="strip">{cells.map(([k, v]) => <div key={k}><span className="caption">{k}</span><b>{v}</b></div>)}{children}</div>;
 }
 
@@ -42,7 +42,7 @@ export function Planes() {
   // Carry on with the aircraft that was looked at last, whichever look or list it came from.
   const last = useMemo(() => all.find((v) => v.id === useApp.getState().pick), []);
   const [nation, setNation] = useState(() => { const n = localStorage.getItem("hangar.nation"); return n === MINE ? n : last?.nation ?? n ?? "usa"; });
-  const [kind, setKind] = useState<"aviation" | "helicopters">(last?.kind === "helicopters" ? "helicopters" : "aviation");
+  const [kind, setKind] = useState<(typeof KINDS)[number][0]>(KINDS.find(([k]) => k === last?.kind)?.[0] ?? "aviation");
   const [query, setQuery] = useState("");
   const byId = useMemo(() => new Map(all.map((v) => [v.id, v])), [all]);
   // Kept by id: another language brings a new list with new names.
@@ -100,7 +100,7 @@ export function Planes() {
       </div>
       <aside className="side">
         <input ref={search} className="field" type="search" placeholder={t("search")} value={query} onChange={(e) => setQuery(e.target.value)} />
-        {q || mine ? <h2 className="side-title">{q ? `${t("planes")}: ${flat.length}${flat.length === 150 ? "+" : ""}` : t("yours")}</h2> : <Segments label={t("planes")} value={kind} onChange={(k) => setKind(k)} options={[{ value: "aviation" as const, label: t("aviation") }, { value: "helicopters" as const, label: t("helicopters") }]} />}
+        {q || mine ? <h2 className="side-title">{q ? `${t("planes")}: ${flat.length}${flat.length === 150 ? "+" : ""}` : t("yours")}</h2> : <Segments label={t("planes")} value={kind} onChange={(k) => setKind(k)} options={KINDS.map(([value, word]) => ({ value, label: t(word) }))} />}
         <div className="rows" ref={list}>
           {groups.map(([key, title, group]) => (
             <section key={key}>
@@ -116,7 +116,7 @@ export function Planes() {
           {!flat.length && <p className="empty">{t(mine ? "noFavourites" : "noMatch")}</p>}
         </div>
       </aside>
-      {pick && <ViewTools name={pick.short} />}
+      {pick && <ViewTools name={pick.short} tank={isTank(pick)} />}
       {pick && (
         <div className="hero sheet">
           <div className="sheet-top"><div className="sheet-head">

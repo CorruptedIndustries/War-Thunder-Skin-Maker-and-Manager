@@ -9,6 +9,10 @@ export function useNations(): Record<string, string> {
   const t = useText();
   return useMemo(() => Object.fromEntries(NATIONS.map((n) => [n, t(`nation_${n}`)])), [t]);
 }
+/** The branches of the game's tree that can be painted here, with the word for each. */
+export const KINDS = [["aviation", "aviation"], ["helicopters", "helicopters"], ["army", "liveTanks"]] as const;
+/** Everything on tracks and wheels: painted over a camouflage, without a cockpit or wheels to fold. */
+export const isTank = (v: Vehicle | null | undefined) => v?.kind === "army";
 export const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 export const rating = (v: number) => v.toFixed(1);
 

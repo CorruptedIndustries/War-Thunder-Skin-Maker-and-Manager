@@ -8,10 +8,12 @@ use std::{collections::{BTreeMap, HashMap}, path::Path};
 #[derive(Debug, Clone, Serialize)]
 pub struct Vehicle {
     pub id: String,
+    /// The same with the game's own capitals, which is what a skin's `.blk` is called: `germ_stug_III_ausf_G`.
+    pub file: String,
     pub name: String,
     pub short: String,
     pub nation: String,
-    /// `aviation` or `helicopters`.
+    /// `aviation`, `helicopters` or `army`, which is every vehicle on wheels and tracks.
     pub kind: String,
     pub rank: i32,
     pub model: String,
@@ -30,9 +32,16 @@ pub struct Vehicle {
     pub after: String,
     /// The game has a picture of it for its menus. The few without one never show in the game's tree.
     pub pictured: bool,
+    /// Parts of its model that it does not have: several tanks share one, with the blades, nets and tracks of all of them.
+    #[serde(skip)]
+    pub hidden: Vec<String>,
 }
 
-struct Place { nation: String, kind: String, rank: i32, column: usize, order: usize, group: String, spot: Option<[i32; 2]>, after: String, gift: bool, squadron: bool }
+const KINDS: [&str; 3] = ["aviation", "helicopters", "army"];
+/// Where the settings of a kind of vehicle are.
+fn settings(kind: &str, id: &str) -> String { format!("gamedata/{}/{id}.blk", if kind == "army" { "units/tankmodels" } else { "flightmodels" }) }
+
+struct Place { file: String, nation: String, kind: String, rank: i32, column: usize, order: usize, group: String, spot: Option<[i32; 2]>, after: String, gift: bool, squadron: bool }
 
 fn csv_line(l: &str) -> Vec<String> {
     let (mut out, mut cur, mut quoted, mut it) = (Vec::new(), String::new(), false, l.chars().peekable());
@@ -66,7 +75,7 @@ fn column(b: &Block, at: usize, nation: &str, kind: &str, out: &mut Vec<(String,
         let after = c.str("reqAir").map(str::to_lowercase).unwrap_or(above);
         above = c.name.to_lowercase();
         let mut add = |u: &Block, rank: i32, group: &str| out.push((u.name.to_lowercase(), Place {
-            nation: nation.into(), kind: kind.into(), rank, column: at, order, group: group.into(), after: after.clone(),
+            file: u.name.clone(), nation: nation.into(), kind: kind.into(), rank, column: at, order, group: group.into(), after: after.clone(),
             spot: match u.get("rankPosXY") { Some(Value::Ints(p)) => p.get(..2).map(|p| [p[0], p[1]]), _ => None },
             gift: u.get("gift").is_some() || u.get("event").is_some(), squadron: u.get("isClanVehicle").is_some(),
         }));
@@ -105,11 +114,11 @@ pub fn load(root: &Path, language: &str) -> Result<Vec<Vehicle>> {
 
     let shop = char.blk("config/shop.blk")?;
     let costs = char.blk("config/wpcost.blk")?;
-    let costs: HashMap<&str, &Block> = costs.blocks.iter().map(|b| (b.name.as_str(), b)).collect();
+    let costs: HashMap<String, &Block> = costs.blocks.iter().map(|b| (b.name.to_lowercase(), b)).collect();
     let mut found: BTreeMap<String, Place> = BTreeMap::new();
     for country in &shop.blocks {
         let nation = country.name.trim_start_matches("country_").to_string();
-        for kind in ["aviation", "helicopters"] {
+        for kind in KINDS {
             let mut list = Vec::new();
             for (at, b) in country.block(kind).iter().flat_map(|k| k.blocks.iter().filter(|b| b.name == "range").enumerate()) {
                 column(b, at, &nation, kind, &mut list);
@@ -123,7 +132,7 @@ pub fn load(root: &Path, language: &str) -> Result<Vec<Vehicle>> {
     let mut out: Vec<Vehicle> = list
         .into_par_iter()
         .filter_map(|(id, p)| {
-            let fm = aces.blk(&format!("gamedata/flightmodels/{id}.blk")).ok()?;
+            let fm = aces.blk(&settings(&p.kind, &id)).ok()?;
             let model = fm.str("model").unwrap_or(&id).to_lowercase();
             let name = names.get(&format!("{id}_0")).cloned().unwrap_or_else(|| id.clone());
             let short = names.get(&format!("{id}_shop")).cloned().unwrap_or_else(|| name.clone());
@@ -135,11 +144,37 @@ pub fn load(root: &Path, language: &str) -> Result<Vec<Vehicle>> {
                 else if cost.is_some_and(|c| c.int("costGold").unwrap_or(0) > 0) { "premium" }
                 else { "" };
             let group_name = if p.group.is_empty() { String::new() } else { names.get(&format!("shop/group/{}", p.group)).cloned().unwrap_or_else(|| short.clone()) };
-            Some(Vehicle { br: ["economicRankArcade", "economicRankHistorical", "economicRankSimulation"].map(step), id, name, short, nation: p.nation, kind: p.kind, rank: p.rank, model, special, column: p.column, order: p.order, group: p.group, group_name, spot: p.spot, after: p.after, pictured })
+            let gone = if p.kind == "army" { hidden(&fm) } else { Vec::new() };
+            Some(Vehicle { br: ["economicRankArcade", "economicRankHistorical", "economicRankSimulation"].map(step), id, file: p.file, name, short, nation: p.nation, kind: p.kind, rank: p.rank, model, special, column: p.column, order: p.order, group: p.group, group_name, spot: p.spot, after: p.after, pictured, hidden: gone })
         })
         .collect();
     out.sort_by(|a, b| (&a.nation, &a.kind, a.rank, &a.name).cmp(&(&b.nation, &b.kind, b.rank, &b.name)));
     Ok(out)
+}
+
+/// What is never there, and what only comes with a modification. Names of parts, or patterns of them (`^ski_[lr]_0[12]$`).
+fn hidden(unit: &Block) -> Vec<String> {
+    let listed = |b: &Block| b.blocks.iter().filter(|b| b.name == "hideNodes").flat_map(|b| &b.params).filter_map(|(_, v)| if let Value::Str(s) = v { Some(s.to_lowercase()) } else { None }).collect::<Vec<_>>();
+    let without = unit.block("modifications").into_iter().flat_map(|m| &m.blocks).filter_map(|m| m.block("disableModEffects"));
+    let mut out: Vec<String> = [Some(unit), unit.block("commonWeapons")].into_iter().flatten().chain(without).flat_map(listed).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether a part is one of those. The patterns hold nothing but letters to choose from.
+pub fn is_hidden(hidden: &[String], node: &str) -> bool {
+    fn fits(p: &str, s: &str) -> bool {
+        let Some(first) = p.chars().next() else { return s.is_empty() };
+        let Some(c) = s.chars().next() else { return false };
+        let (ok, rest) = match p.strip_prefix('[').and_then(|r| r.split_once(']')) {
+            Some((set, rest)) => { let set: Vec<char> = set.chars().collect(); ((0..set.len()).any(|i| set[i] == c || set.get(i + 1) == Some(&'-') && set.get(i + 2).is_some_and(|hi| (set[i]..=*hi).contains(&c))), rest) }
+            None => (first == c, &p[first.len_utf8()..]),
+        };
+        ok && fits(rest, &s[c.len_utf8()..])
+    }
+    let node = node.to_lowercase();
+    hidden.iter().any(|h| match h.strip_prefix('^').and_then(|h| h.strip_suffix('$')) { Some(p) => fits(p, &node), None => *h == node })
 }
 
 /// Where the pilot's eyes are: forwards, up and to the right of the model's own origin, in metres.
@@ -160,5 +195,13 @@ mod tests {
     fn csv_and_glyphs() {
         assert_eq!(csv_line(r#""a";"b;c";"d ""e""""#), ["a", "b;c", "d \"e\""]);
         assert_eq!(clean("\u{2584}F-16A\u{a0}ADF"), "F-16A ADF");
+    }
+    #[test]
+    fn parts_a_tank_does_not_have() {
+        let nodes = |n: &[&str]| Block { name: "hideNodes".into(), params: n.iter().map(|s| ("node".to_string(), Value::Str(s.to_string()))).collect(), blocks: vec![] };
+        let b = |name: &str, blocks: Vec<Block>| Block { name: name.into(), params: vec![], blocks };
+        let unit = b("", vec![nodes(&["^ski_[lr]_0[1-3]$"]), b("commonWeapons", vec![nodes(&["turret_net"])]), b("modifications", vec![b("blade", vec![b("disableModEffects", vec![nodes(&["Body_01"])]), b("effects", vec![nodes(&["skirt"])])])])]);
+        let h = hidden(&unit);
+        for (n, gone) in [("turret_net", true), ("body_01", true), ("skirt", false), ("ski_l_02", true), ("ski_r_04", false), ("ski_l_021", false), ("aski_l_02", false)] { assert_eq!(is_hidden(&h, n), gone, "{n}"); }
     }
 }

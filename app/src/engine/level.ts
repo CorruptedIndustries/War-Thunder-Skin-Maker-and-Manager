@@ -11,7 +11,7 @@ export type Place = { position: Vec; rotation: number;
 type Vec = [number, number, number];
 /** What `config/hangar.blk` and the settings of its level say; names of numbers are the game's own. */
 export type Stand = {
-  hangar: string; level: string; time: number | null; aircraft: Place | null; heavy: Place | null;
+  hangar: string; level: string; time: number | null; aircraft: Place | null; heavy: Place | null; tank: Place | null;
   camera: { fov: number; fovRange: [number, number]; cameraTargetPos: Vec; cameraRelativePos: Vec; defaultDir: [number, number]; vertRange: [number, number]; minCamAlt: number; [k: string]: unknown };
   dof: Record<string, number | number[]>; tone: Record<string, number>; shader: Record<string, number | number[]>; weather: Record<string, number | string>;
 };
@@ -49,7 +49,10 @@ function parts(g: Bunch, floats: Float32Array, triangles: number, middle: Vector
   return [...by.values()];
 }
 
-export type LevelOptions = { hangar?: string; heavy?: boolean;
+/** The game has a place for each size of aircraft, and one for tanks. */
+export type Spot = "aircraft" | "heavy" | "tank";
+const SPOT: Record<Spot, string> = { aircraft: "aircraft", heavy: "heavy_aircraft", tank: "tank" };
+export type LevelOptions = { hangar?: string; spot?: Spot;
   /** How far from the stand things are drawn, how far the camera may go from the aircraft, and how long the better levels of detail are kept (1 is the game's own). */
   radius?: number; reach?: number; fine?: number;
   /** Called with what is about to be shown, so that its shaders can be made beforehand (`renderer.compileAsync`) and no frame has to wait for them. */
@@ -73,16 +76,16 @@ export class Level {
 
   /** Nearest things first; `more` is called whenever some have been added. Nothing here throws: what cannot be read is not drawn. */
   async load(more: () => void = () => {}): Promise<void> {
-    const t = performance.now(), { hangar = "hangar", heavy = false, radius = 900, reach = 16, fine = 1 } = this.options;
+    const t = performance.now(), { hangar = "hangar", spot = "aircraft", radius = 900, reach = 16, fine = 1 } = this.options;
     try {
       const s = await stand(hangar);
-      this.stand = s; this.place = (heavy ? s.heavy : s.aircraft) ?? s.aircraft;
+      this.stand = s; this.place = s[spot] ?? s.aircraft;
       if (this.gone || !this.place) return;
       this.group.matrix.fromArray(this.place.matrix); this.group.matrixWorldNeedsUpdate = true;
       this.carts.matrix.copy(this.group.matrix).invert();
       this.group.add(this.carts);
       more();
-      const { head, floats } = open(await bytes("level", { hangar, place: heavy && s.heavy ? "heavy_aircraft" : "aircraft", radius, reach, fine }));
+      const { head, floats } = open(await bytes("level", { hangar, place: SPOT[s[spot] ? spot : "aircraft"], radius, reach, fine }));
       if (this.gone) return;
       this.lamps.push(...(head.lamps ?? []));
       this.stats.missing.push(...head.missing);

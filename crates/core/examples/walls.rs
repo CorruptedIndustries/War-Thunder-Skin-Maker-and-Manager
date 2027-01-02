@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let name = format!("{}_cockpit", v.model);
         let eye = catalog::eye(root, &v.id).ok()??;
         let b = if inner.contains(&name) { &inner } else { &outer }.inside(&name, eye).ok()?;
-        let (o, _) = head(&outer.buffer(&v.model, 0).ok()?);
+        let (o, _) = head(&outer.buffer(&v.model, 0, &[]).ok()?);
         let skin: HashSet<String> = o["sets"].as_array()?.iter().filter_map(|s| s["texture"].as_str()).filter(|t| !["cockpit", "interior", "inside", "pilot"].iter().any(|w| t.contains(w))).map(str::to_string).collect();
         let (h, at) = head(&b);
         let f = |o: usize| f32::from_le_bytes(b[at + o..at + o + 4].try_into().unwrap());

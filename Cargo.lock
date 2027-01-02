@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "dagor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "oozextract",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "hangar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hangar-core",
  "percent-encoding",
@@ -1538,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dagor",
  "dirs 6.0.0",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-devserver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hangar-core",
  "serde_json",

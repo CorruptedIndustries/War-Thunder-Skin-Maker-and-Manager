@@ -1,3 +1,5 @@
+import type { Replace } from "../api.ts";
+
 export type Vec3 = [number, number, number];
 
 /** A brush stroke in the aircraft's own space, so it can be redrawn at any texture size. */
@@ -74,6 +76,12 @@ export type Decal = Common & {
 export type Layer = Coat | Paint | Decal;
 
 export const COMMON = { visible: true, opacity: 1, locked: false, blend: "normal", finish: "keep", detail: 0 } as const satisfies Partial<Common>;
+
+/** The picture a skin lays over a tank is kept under the name of the tank's texture with this behind it: a skin may hold both. */
+export const OVER = "@over";
+/** What a skin brings, by the name of the texture it is for. */
+export const filesOf = (map: Replace[]): Record<string, string> => Object.fromEntries(map.map((r) => [r.slot === "camo_skin_tex" ? r.from + OVER : r.from, r.to]));
+export const replacesOf = (files: Record<string, string>): Replace[] => Object.entries(files).map(([k, to]) => (k.endsWith(OVER) ? { from: k.slice(0, -OVER.length), to, slot: "camo_skin_tex" } : { from: k, to }));
 
 export type Project = {
   id: string;

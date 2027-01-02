@@ -39,6 +39,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 Its shaders are published under the same licence. What the War Thunder look does with light was learned from them and written anew in `app/src/engine`:
 
 - `dynamic_masked_chrome_inc.dshl`, `gbuffer.dshl`, `psh_tangent.hlsl`: what the channels of an aircraft's textures mean, how smoothness and metal are read, and that highlights fade on paint darker than charcoal (`surface.ts`)
+- `rt_surface_params.dshl`: how a tank's own texture, its camouflage and a skin lie on top of each other, and how often the camouflage repeats (`surface.ts`, `shaders.ts`)
 - `diffuse_brdf.hlsl`, `deferred_shadow_common.dshl`: the diffuse model and how sun, sky and occlusion are put together (`surface.ts`, `post.ts`)
 - `tonemapHelpers/lottesSCurve.hlsl`: the tone curve, after Timothy Lottes, "Advanced Techniques and Optimization of HDR Color Pipelines", GDC 2016 (`tone.ts`)
 - the loaders and shaders of placed objects, land mesh, height map, land classes, decals and grass (`rendInst`, `landMesh`, `heightmap`, `randomGrass`), and those of layered paint, trees and their far pictures: how the hangar's map is stored and mixed (`crates/dagor/src/level.rs`, `land.rs`, `things.ts`, `ground/`)

@@ -40,7 +40,7 @@ function draw(at: HTMLElement, v: Vehicle, skin: Skin | null, key: string, wante
       async run() {
         try {
           const map = skin ? await call<Replace[]>("skin_map", { id: skin.id, vehicle: v.id }) : [];
-          const picture = await portrait(v.model, skin && { id: skin.id, map });
+          const picture = await portrait(v.model, v.id, skin && { id: skin.id, map });
           if (!picture) return done(null);
           done(URL.createObjectURL(picture));
           await call("save_look", { key }, new Uint8Array(await picture.arrayBuffer()));

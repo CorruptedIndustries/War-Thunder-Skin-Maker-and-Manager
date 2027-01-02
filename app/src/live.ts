@@ -86,8 +86,10 @@ export const useLive = create<Live>((set, get) => ({
     await get().load();
     if (mine !== turn) return;
     const lists = get().lists;
-    if (lists && lists !== "none" && lists.vehicle.some((c) => c.value === v.id)) {
-      const asked = get().find({ only: { ...NONE, vehicle: v.id } }), now = turn;
+    // The site writes some tanks with the game's capitals: `uk_challenger_II`.
+    const listed = lists && lists !== "none" ? lists.vehicle.find((c) => c.value.toLowerCase() === v.id)?.value : undefined;
+    if (listed) {
+      const asked = get().find({ only: { ...NONE, vehicle: listed } }), now = turn;
       await asked;
       const s = get();
       // Nothing is filed under the model itself: look for it by its hashtags.

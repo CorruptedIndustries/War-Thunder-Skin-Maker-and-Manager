@@ -4,7 +4,7 @@
  * Build it with: npx tauri build --no-bundle --features desktop-check
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
@@ -99,6 +99,19 @@ try {
   const d = readFileSync(dds);
   check("the texture is full size with a mip chain", d.readUInt32LE(16) >= 2048 && d.readUInt32LE(28) >= 12, `${d.readUInt32LE(16)} px, ${d.readUInt32LE(28)} levels, ${d.toString("latin1", 84, 88)}`);
   check("the .blk names the game's texture", readFileSync(blk, "utf8").includes('from:t="mig_29n_c*"'));
+
+  // A tank, whose skin has another form and whose name has capitals.
+  await page.click(".dialog .primary"); await page.click(".back"); await wait(600); await page.click("nav button:nth-child(1)"); await page.waitForSelector(".slot");
+  await page.click(".lineup footer .tab:nth-child(3)"); await wait(400);
+  await page.keyboard.press("s"); await page.waitForSelector(".tree-window .field"); await page.evaluate(() => document.querySelector(".tree-window .field").focus()); await page.keyboard.type("tug III G");
+  await page.waitForSelector('.found-grid .slot[data-id="germ_stug_iii_ausf_g"]'); await page.click('.found-grid .slot[data-id="germ_stug_iii_ausf_g"]'); await wait(400);
+  await page.click(".battle-button"); await page.waitForSelector(".editor"); await wait(3500);
+  await page.$eval(".title", (e) => e.select()); await page.type(".title", "Desktop check tank"); await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("b"); await page.mouse.move(r.x - 40, r.y); await page.mouse.down(); await page.mouse.move(r.x + 70, r.y + 20, { steps: 12 }); await page.mouse.up(); await wait(500);
+  await page.screenshot({ path: `${SHOTS}47-desktop-tank.png` });
+  await page.click(".bar .primary"); await page.waitForSelector(".dialog .primary"); await wait(400); await page.click(".dialog .primary"); await page.waitForSelector(".dialog b.mono", { timeout: 40000 });
+  const tank = join(game, "UserSkins", "Desktop_check_tank"), text = readFileSync(join(tank, "germ_stug_III_ausf_G.blk"), "utf8");
+  check("a tank's skin has the game's own name and form", readdirSync(tank).includes("germ_stug_III_ausf_G.blk") && /set_tex\{[^}]*from:t="stug_40_ausf_g_\w+_c\*"[^}]*param:t="camo_skin_tex"/.test(text) && text.includes('from:t="ger_camo_dunkelgelb*"'), readdirSync(tank).join(" "));
 } catch (e) {
   check(`ran to the end: ${e.message}`, false);
 }

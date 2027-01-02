@@ -33,10 +33,11 @@ try {
   await page.click("nav button:nth-child(4)");
   await until(() => document.querySelectorAll(".post .photo img").length >= 6);
   await wait(500); await shot(`l1-${look}-feed`);
-  check("only aircraft are listed at first", await st(() => [...document.querySelectorAll(".post b")].every((b) => !b.textContent.includes("T-80BV"))));
+  // The game has no plain T-80BV, so the app has nothing to show it on.
+  check("what the app cannot show is left out at first", await st(() => [...document.querySelectorAll(".post b")].every((b) => !b.textContent.includes("T-80BV"))));
   check("the author is on every card", await st(() => [...document.querySelectorAll(".post footer span")].every((s) => s.textContent.startsWith("Painter"))));
   await page.waitForSelector(".live-filters .pick");
-  check("the four filters are there, none set", (await st(() => document.querySelectorAll(".live-filters .pick").length)) === 4 && (await says(2)) === "All aircraft" && !(await page.$(".clear-filters")), `${await says(1)}, ${await says(2)}`);
+  check("the four filters are there, none set", (await st(() => document.querySelectorAll(".live-filters .pick").length)) === 4 && (await says(2)) === "Aircraft and tanks" && !(await page.$(".clear-filters")), `${await says(1)}, ${await says(2)}`);
   const quiet = (await feedsAsked()).length;
   await choose(2, "all"); await wait(250);
   check("tanks appear when all vehicles are asked for", (await titles()).some((b) => b.includes("T-80BV")));
@@ -89,13 +90,14 @@ try {
   await open(3); await wait(300); await shot(`l8-${look}-classes`);
   check("the classes are those of the type", (await offers()).join() === ",medium_tank", (await offers()).join()); await page.keyboard.press("Escape");
   await open(4);
-  check("and so are the models, by the site's names where the app has none", (await offers()).every((v) => ["", "jp_type_90", "us_m1_abrams", "ussr_t_80bv", "germ_leopard_I"].includes(v)) && (await text(".pick-rows")).includes("M1 Abrams"), (await offers()).join());
+  const own = await st(() => ["us_m1_abrams", "germ_leopard_i"].map((id) => window.app.getState().vehicles.find((v) => v.id === id).name));
+  check("and so are the models, by the app's names, also where the site writes capitals", (await offers()).every((v) => ["", "jp_type_90", "us_m1_abrams", "ussr_t_80bv", "germ_leopard_I"].includes(v)) && own.every((n, i, a) => a.indexOf(n) === i) && (await st((own) => own.every((n) => [...document.querySelectorAll(".pick-rows button span")].some((b) => b.textContent === n)), own)), `${await offers()}: ${own}`);
   await page.keyboard.press("Escape");
   f = await ask(() => choose(1, "japan"));
   check("two filters go together", f.get("vehicleCountry") === "japan" && f.get("vehicleType") === "tank" && (await text(".live-state")).includes("Nobody"), `${f}`);
 
   f = await ask(() => page.click(".clear-filters"));
-  check("clearing takes them all off", !f.get("vehicleCountry") && !f.get("vehicleType") && (await says(2)) === "All aircraft" && !(await page.$(".clear-filters")), `${f}`);
+  check("clearing takes them all off", !f.get("vehicleCountry") && !f.get("vehicleType") && (await says(2)) === "Aircraft and tanks" && !(await page.$(".clear-filters")), `${f}`);
 
   // By keyboard: open the models, search, move, pick.
   await page.focus(button(4)); await page.keyboard.press("ArrowDown"); await page.waitForSelector(".pick-list input");

@@ -3,7 +3,7 @@ import {
 } from "three";
 import { Ground } from "./ground.ts";
 import type { Lighting } from "./light.ts";
-import { LAYER, Level } from "./level.ts";
+import { LAYER, Level, type Spot } from "./level.ts";
 
 /**
  * The scene of the in-game look: the game's own hangar map around the aircraft, read from the player's install (what stands there: `level.ts`,
@@ -27,11 +27,11 @@ let hangar = "hangar";
 export type Maker = { renderer: WebGLRenderer; prepare(o: Object3D): Promise<unknown>;
   /** Draws everything in a hidden group once, out of sight and a little at a time, so that showing it stops nothing. */
   rehearse(hidden: Object3D): Promise<void> };
-function map(heavy: boolean, { renderer, prepare }: Maker) {
-  const key = `${hangar}|${heavy}`;
+function map(spot: Spot, { renderer, prepare }: Maker) {
+  const key = `${hangar}|${spot}`;
   if (kept?.key === key) return kept;
   leaveMap();
-  const level = new Level({ hangar, heavy, prepare }), ground = new Ground();
+  const level = new Level({ hangar, spot, prepare }), ground = new Ground();
   let laid: Promise<void> | null = null;
   // Where the land is wanted is known as soon as the level has found its place; both then load side by side.
   const more = () => {
@@ -69,7 +69,7 @@ export class Airfield {
   /** Distances are the map's own, whatever the aircraft. */
   readonly wide = 1;
 
-  constructor(length: number, width: number, readonly y: number, readonly x: number, _which: Lighting, make: Maker, ready: (all: boolean) => void, vehicle?: string) {
+  constructor(length: number, width: number, readonly y: number, readonly x: number, _which: Lighting, make: Maker, ready: (all: boolean) => void, vehicle?: string, tank = false) {
     this.size = Math.max(length, width) / 17;
     this.stand.position.set(x, y, 0);
     this.ground = new Mesh(new CircleGeometry(1500, 64), new MeshStandardMaterial({ color: "#8f8c86", roughness: 0.95, metalness: 0 }));
@@ -77,19 +77,25 @@ export class Airfield {
     this.ground.position.y = -0.02;
     this.ground.receiveShadow = true;
     this.stand.add(this.ground);
-    const m = map(width > HEAVY, make), place = new Group();
+    const m = map(tank ? "tank" : width > HEAVY ? "heavy" : "aircraft", make), place = new Group();
     this.level = m.level; this.land = m.ground; this.done = m.done; this.complete = m.shown;
     // Nothing comes in piece by piece: the aircraft waits on plain ground until all of the map is there with its shaders and textures.
-    const show = () => { this.complete = true; place.visible = !!this.level.place; this.ground.visible = !this.land.group.children.length; };
+    const show = () => { this.complete = true; if (tank) this.settleTank(place, y); place.visible = !!this.level.place; this.ground.visible = !this.land.group.children.length; };
+    // The aircraft's own origin is what the game puts on its place.
+    place.position.set(0, y + SUNK, 0);
     place.visible = false;
     if (m.shown) show();
     watcher = () => { if (this.complete) ready(false); };
-    // The aircraft's own origin is what the game puts on its place.
-    place.position.set(0, y + SUNK, 0);
     place.add(this.level.group);
     this.group.add(this.stand, this.jacks, place);
-    const armed = vehicle ? this.arm(vehicle, x + length / 2) : this.done;
+    const armed = vehicle && !tank ? this.arm(vehicle, x + length / 2) : this.done;
     if (!m.shown) void armed.then(() => (this.group.parent ? make.rehearse(place) : undefined)).then(() => { m.shown = true; if (!watcher || kept !== m || !this.group.parent) return; show(); ready(true); });
+  }
+
+  /** The settings put a tank 87 cm under the concrete and the game lets it stand on what is there, so the map goes down by as much. */
+  private settleTank(map: Group, y: number) {
+    const at = this.level.place?.position;
+    if (at && this.land.group.children.length) map.position.y = y + at[1] - this.land.heightAt(at[0], at[2]);
   }
 
   /** Sets out the weapons of this aircraft, by the name of its settings or of its model. */

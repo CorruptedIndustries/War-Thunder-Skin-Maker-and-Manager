@@ -32,13 +32,7 @@ pub fn packed(rgba: &[u8], w: usize, h: usize, surface: bool, careful: bool) -> 
     let opaque = rgba.par_chunks(4).all(|p| p[3] == 255);
     let (format, code, block) = if opaque { (texpresso::Format::Bc1, b"DXT1", 8) } else { (texpresso::Format::Bc3, b"DXT5", 16) };
     let levels = w.max(h).ilog2() + 1;
-    let mut out = vec![0u8; 128];
-    let top = w.div_ceil(4) * h.div_ceil(4) * block;
-    for (at, v) in [(4, 124u32), (8, 0xA1007), (12, h as u32), (16, w as u32), (20, top as u32), (28, levels), (76, 32), (80, 4), (108, 0x40_1008)] {
-        out[at..at + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    out[..4].copy_from_slice(b"DDS ");
-    out[84..88].copy_from_slice(code);
+    let mut out = head(code, w, h, levels, w.div_ceil(4) * h.div_ceil(4) * block);
     // Cluster fit is the better encoder but slow; range fit on the top level keeps a 4K export to seconds.
     let (mut img, mut w, mut h) = (rgba, w, h);
     let mut own: Vec<u8>;
@@ -53,6 +47,31 @@ pub fn packed(rgba: &[u8], w: usize, h: usize, surface: bool, careful: bool) -> 
         own = n;
         (img, w, h) = (&own, nw, nh);
     }
+    Ok(out)
+}
+
+fn plain(texture: &str) -> bool { !texture.is_empty() && texture.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') }
+
+/// The head of a `.dds` of blocks.
+fn head(code: &[u8; 4], w: usize, h: usize, levels: u32, top: usize) -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    for (at, v) in [(4, 124u32), (8, 0xA1007), (12, h as u32), (16, w as u32), (20, top as u32), (28, levels), (76, 32), (80, 4), (108, 0x40_1008)] { out[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
+    out[..4].copy_from_slice(b"DDS ");
+    out[84..88].copy_from_slice(code);
+    out
+}
+
+/// A texture of the game as a file of its own, block for block.
+fn wrapped(chain: &[u8]) -> Result<Vec<u8>> {
+    let n = |at: usize| chain.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().expect("four")) as usize).unwrap_or(0);
+    let (w, h, levels) = (n(0), n(4), n(12).max(1));
+    let Some(code) = chain.get(8..12).and_then(|c| <&[u8; 4]>::try_from(c).ok()) else { return user("That texture is empty.") };
+    if code == b"RGBA" { return dds(chain.get(16..16 + w * h * 4).unwrap_or_default(), w, h, false) }
+    if !matches!(code, b"DXT1" | b"DXT5") { return user("This camouflage is stored in a way a skin cannot hold.") }
+    let size = |l: usize| (w >> l).max(1).div_ceil(4) * (h >> l).max(1).div_ceil(4) * if code == b"DXT1" { 8 } else { 16 };
+    let Some(blocks) = chain.get(16..16 + (0..levels).map(size).sum::<usize>()) else { return user("That texture is empty.") };
+    let mut out = head(code, w, h, levels as u32, size(0));
+    out.extend(blocks);
     Ok(out)
 }
 
@@ -106,23 +125,35 @@ impl Staging {
         Ok(Staging { dir, items: vec![] })
     }
 
-    pub fn add(&mut self, texture: &str, rgba: &[u8], w: usize, h: usize, surface: bool) -> Result<usize> {
-        if texture.is_empty() || !texture.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { return user("Unexpected texture name.") }
+    /// `over` lays it over the vehicle's own texture instead of in its place, which is how tanks are painted.
+    pub fn add(&mut self, texture: &str, rgba: &[u8], w: usize, h: usize, surface: bool, over: bool) -> Result<usize> {
+        if !plain(texture) { return user("Unexpected texture name.") }
         let file = format!("{texture}.dds");
         let d = dds(rgba, w, h, surface)?;
         std::fs::write(self.dir.join(&file), &d)?;
-        self.items.retain(|r| r.from != texture);
-        self.items.push(Replace { from: texture.into(), to: file });
+        let slot = if over { textblk::OVER } else { "" };
+        self.items.retain(|r| r.from != texture || r.slot != slot);
+        self.items.push(Replace { from: texture.into(), to: file, slot: slot.into() });
         Ok(d.len())
     }
 
     /// Take over a texture of another skin, unless this one has its own.
-    pub fn keep(&mut self, texture: &str, file: &Path) -> Result<()> {
-        if texture.is_empty() || !texture.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') || self.items.iter().any(|r| r.from == texture) { return Ok(()) }
+    pub fn keep(&mut self, texture: &str, file: &Path, slot: &str) -> Result<()> {
+        if !plain(texture) || !matches!(slot, "" | textblk::OVER) || self.items.iter().any(|r| r.from == texture && r.slot == slot) { return Ok(()) }
         let end = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let name = format!("{texture}.{end}");
+        // A tank's texture may be replaced and painted over as well: two files of one name.
+        let name = ["", "_under"].iter().map(|x| format!("{texture}{x}.{end}")).find(|n| !self.items.iter().any(|r| &r.to == n)).ok_or_else(|| crate::Error::User("Unexpected texture name.".into()))?;
         std::fs::copy(file, self.dir.join(&name))?;
-        self.items.push(Replace { from: texture.into(), to: name });
+        self.items.push(Replace { from: texture.into(), to: name, slot: slot.into() });
+        Ok(())
+    }
+
+    /// One of the game's own textures as it is, so that what shows between the paint is the same for everybody. `chain` is what `Index::chain` gives.
+    pub fn pin(&mut self, texture: &str, chain: &[u8]) -> Result<()> {
+        if !plain(texture) || self.items.iter().any(|r| r.from == texture && r.slot.is_empty()) { return Ok(()) }
+        let name = format!("{texture}.dds");
+        std::fs::write(self.dir.join(&name), wrapped(chain)?)?;
+        self.items.push(Replace { from: texture.into(), to: name, slot: String::new() });
         Ok(())
     }
 

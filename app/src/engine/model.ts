@@ -2,11 +2,12 @@ import { BufferAttribute, BufferGeometry, DoubleSide, Ray, Vector3 } from "three
 import { MeshBVH } from "three-mesh-bvh";
 import { INSIDE } from "./types.ts";
 
-type RawPart = { node: string; start: number; count: number };
+type RawPart = { node: string; start: number; count: number; /** Not on this vehicle, but painted with the rest: it may come with a modification. */ hidden?: boolean };
 type RawSet = {
   texture: string; normal: string; shared: boolean; cutout: boolean; blend: boolean; opacity: number; vertices: number; indices: number;
   position: number; norm: number; uv: number; index: number; down: [number, number] | null; parts: RawPart[];
   pane?: boolean; kind?: "" | "screen" | "mirror";
+  camo?: string; camo_uv?: number; ao?: string;
 };
 
 /** `details` are engines, guns and other fittings: seen, but nobody's own skin. `stores` hang under the wings. */
@@ -32,8 +33,22 @@ export type PartSet = {
   paint?: BufferGeometry;
   /** Has no texture, but is not glass either. */
   kind?: "" | "screen" | "mirror";
+  /** On a tank: the camouflage that shows between the paint, laid by the geometry's `camo` coordinates, and the texture that says how much sky each place sees. */
+  camo?: string;
+  ao?: string;
+  /** That camouflage is the army's: this is what a skin is for. */
+  army?: boolean;
 };
-export type Model = { name: string; min: number[]; max: number[]; sets: PartSet[]; gear: boolean; /** The pilot's eyes, in a cockpit. */ eye?: [number, number, number] };
+export type Model = { name: string; min: number[]; max: number[]; sets: PartSet[]; gear: boolean; /** Stands on the ground by itself, and is painted over a camouflage. */ tank?: boolean; /** The pilot's eyes, in a cockpit. */ eye?: [number, number, number] };
+
+/**
+ * Which parts of a tank wear the army's camouflage. Guns, tracks and baggage have a colour of their own, and so has the inside of a tank that
+ * can be looked into; but a few wear nothing else, and then that is their paint.
+ */
+export function camouflaged<T extends { camo?: string; cutout: boolean }>(sets: T[]): Set<T> {
+  const all = sets.filter((s) => s.camo?.includes("camo") && !s.cutout), outside = all.filter((s) => !s.camo!.includes("inside"));
+  return new Set(outside.length ? outside : all);
+}
 
 /** Damaged versions of parts share the model with the whole ones. */
 const NEVER = /dmg|destr|_break/;
@@ -120,9 +135,9 @@ function wrapped(g: BufferGeometry): BufferGeometry | undefined {
 
 export function readModel(buffer: ArrayBuffer): Model {
   const n = new DataView(buffer).getUint32(0, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n))) as { model: string; min: number[]; max: number[]; gear?: boolean; eye?: [number, number, number]; sets: RawSet[] };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n))) as { model: string; min: number[]; max: number[]; gear?: boolean; tank?: boolean; eye?: [number, number, number]; sets: RawSet[] };
   const at = 4 + n;
-  const sets: PartSet[] = [];
+  const sets: PartSet[] = [], army = camouflaged(head.sets);
   head.sets.forEach((s, i) => {
     const f = (o: number, c: number) => new Float32Array(buffer.slice(at + o, at + o + c * 4));
     const raw = new Uint32Array(buffer.slice(at + s.index, at + s.index + s.indices * 4));
@@ -132,7 +147,7 @@ export function readModel(buffer: ArrayBuffer): Model {
     for (const p of s.parts) {
       if (NEVER.test(p.node)) continue;
       kept.push(raw.subarray(p.start, p.start + p.count));
-      parts.push({ node: p.node, start, count: p.count });
+      parts.push({ node: p.node, start, count: p.count, ...(p.hidden ? { hidden: true } : {}) });
       start += p.count;
     }
     if (!start) return;
@@ -154,6 +169,7 @@ export function readModel(buffer: ArrayBuffer): Model {
     geometry.setAttribute("position", new BufferAttribute(position, 3));
     geometry.setAttribute("normal", new BufferAttribute(normal, 3));
     geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+    if (s.camo_uv !== undefined) geometry.setAttribute("camo", new BufferAttribute(extend(f(s.camo_uv, s.vertices * 2), 2, fixed.extraFrom), 2));
     geometry.setIndex(new BufferAttribute(fixed.index, 1));
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
@@ -163,12 +179,21 @@ export function readModel(buffer: ArrayBuffer): Model {
       sets.push({ key, texture: s.texture, normal: s.normal, role: s.texture ? "cockpit" : "glass", cutout: s.cutout, blend: s.blend, opacity: s.opacity, geometry, paint: s.texture ? wrapped(geometry) : undefined, parts, area: area(position, fixed.index), shared: s.shared, down: null, pane: s.pane, kind: s.kind });
       return;
     }
+    if (head.tank) {
+      const gone = parts.every((p) => p.hidden);
+      if (gone && !s.texture) return;
+      const role: Role = gone ? "stores" : !s.texture ? "glass" : army.has(s) ? "body" : "details";
+      sets.push({ key: `${s.texture || "glass"}#${i}`, texture: s.texture, normal: s.normal, role, cutout: s.cutout, blend: s.blend, opacity: s.opacity, geometry, parts, area: area(position, fixed.index), shared: s.shared, down: null, camo: s.camo, ao: s.ao, army: army.has(s) });
+      return;
+    }
     const hung = STORES.test(s.texture) || parts.every((p) => HUNG.test(p.node));
     const role: Role = !s.texture ? "glass" : COCKPIT.test(s.texture) ? "cockpit" : hung ? "stores" : s.shared ? "details" : "body";
     sets.push({ key: `${s.texture || "glass"}#${i}`, texture: s.texture, normal: s.normal, role, cutout: s.cutout, blend: s.blend, opacity: s.opacity, geometry, parts, area: area(position, fixed.index), shared: s.shared, down });
   });
 
   if (head.eye) return { name: head.model, min: head.min, max: head.max, sets, gear: false, eye: head.eye };
+
+  if (head.tank) return { name: head.model, min: head.min, max: head.max, sets, gear: false, tank: true };
 
   // The skin is whatever covers a real share of the outside; the rest of the aircraft's own textures are fittings.
   const outside = sets.filter((s) => s.role === "body" || s.role === "details");

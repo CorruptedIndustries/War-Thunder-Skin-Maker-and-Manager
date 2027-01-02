@@ -3,7 +3,9 @@ import {
   Scene, SRGBColorSpace, UnsignedByteType, Vector3, WebGLRenderer, type Texture,
 } from "three";
 import { bytes, type Replace } from "../api.ts";
-import { readModel, type Model } from "./model.ts";
+import { readModel, type Model, type PartSet } from "./model.ts";
+import { REPEAT, TANK } from "./surface.ts";
+import { filesOf, OVER } from "./types.ts";
 import { BLOCKS } from "./textures.ts";
 
 /**
@@ -49,13 +51,40 @@ const stock = (name: string, size: number) => {
 const PLAIN = "#ifdef OPAQUE\n  diffuseColor.a = 1.;\n#endif\n  gl_FragColor = vec4(outgoingLight, diffuseColor.a);";
 function plainly(m: MeshStandardMaterial) { m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", PLAIN); }; m.customProgramCacheKey = () => "portrait"; return m; }
 
+/** A tank is three textures on top of each other; what they mean is told in `surface.ts`. Here the card has already turned them into light. */
+function layered(m: MeshStandardMaterial, own: Texture, camo: Texture, over: Texture | null) {
+  m.map = own;
+  m.defines = { ...m.defines, ...(over ? { LAID: "" } : {}) };
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uCamo: { value: camo }, uOver: { value: over } });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 camo; varying vec2 vCamo;").replace("#include <uv_vertex>", `#include <uv_vertex>\nvCamo = (camo - .5) * ${REPEAT.toFixed(3)} + .5;`);
+    s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", PLAIN).replace("#include <common>", `#include <common>\nuniform sampler2D uCamo; uniform sampler2D uOver; varying vec2 vCamo; ${TANK}`)
+      .replace("#include <map_fragment>", `vec4 own = texture2D(map, vMapUv), laid = vec4(0.);
+        #ifdef LAID
+          laid = texture2D(uOver, vMapUv);
+        #endif
+        diffuseColor.rgb = mix(own.rgb, mix(texture2D(uCamo, vCamo).rgb, laid.rgb, laid.a) * corner(own.a), mix(own.a, 1., laid.a));`);
+  };
+  m.customProgramCacheKey = () => "portrait of a tank";
+}
+
+/** Without the parts this vehicle does not have. */
+function worn(s: PartSet) {
+  const shown = s.parts.filter((p) => !p.hidden);
+  if (shown.length === s.parts.length) return s.geometry;
+  const all = s.geometry.index!.array as Uint32Array, index: number[] = [];
+  for (const p of shown) for (let i = p.start; i < p.start + p.count; i++) index.push(all[i]);
+  return s.geometry.clone().setIndex(index);
+}
+
 /** From ahead and well above, where the most paint shows. */
 const FROM = new Vector3(0.5, 0.74, 0.66).normalize();
 
-export async function portrait(name: string, skin: { id: string; map: Replace[]; live?: boolean } | null): Promise<Blob | null> {
+export async function portrait(name: string, vehicle: string, skin: { id: string; map: Replace[]; live?: boolean } | null): Promise<Blob | null> {
   clearTimeout(resting);
-  if (kept?.name !== name) { forget(); kept = { name, model: readModel(await bytes("mesh", { model: name, detail: 1 })) }; }
-  const { model } = kept, files = new Map(skin?.map.map((r) => [r.from, r.to]) ?? []), brought: Texture[] = [], materials: MeshStandardMaterial[] = [];
+  const key = `${name} ${vehicle}`;
+  if (kept?.name !== key) { forget(); kept = { name: key, model: readModel(await bytes("mesh", { model: name, vehicle, detail: 1 })) }; }
+  const { model } = kept, files = filesOf(skin?.map ?? []), brought: Texture[] = [], materials: MeshStandardMaterial[] = [];
   const scene = new Scene();
   scene.add(new HemisphereLight("#dfe8f5", "#4a4640", 1.9));
   const sun = new DirectionalLight("#fff3e2", 3.1); sun.position.set(0.2, 1, 0.9); scene.add(sun);
@@ -68,14 +97,19 @@ export async function portrait(name: string, skin: { id: string; map: Replace[];
     if (s.role === "glass") { m.color.set("#0a0e13"); m.transparent = true; m.opacity = 0.62; m.roughness = 0.15; }
     else if (s.role === "cockpit") m.color.set("#1a1c1f");
     else {
-      const file = files.get(s.texture);
-      let map: Texture | null = null;
-      if (file && skin) { map = await bytes("skin_look", { id: skin.id, name: file, size: TEXTURE, live: skin.live }).then(small).catch(() => null); if (map) brought.push(map); }
-      map ??= await stock(s.texture, s.role === "body" ? TEXTURE : 256);
+      const from = async (name: string) => {
+        if (!files[name] || !skin) return null;
+        const t = await bytes("skin_look", { id: skin.id, name: files[name], size: TEXTURE, live: skin.live }).then(small).catch(() => null);
+        if (t) brought.push(t);
+        return t;
+      };
+      const get = async (name: string, size: number) => (await from(name)) ?? (await stock(name, size)), size = s.role === "body" ? TEXTURE : 256;
+      const tank = async (s: PartSet) => { const [own, camo, over] = await Promise.all([get(s.texture, size), get(s.camo!, 256), from(s.texture + OVER)]); if (own && camo) layered(m, own, camo, over); return own; };
+      const map = s.camo ? await tank(s) : (await from(s.texture + OVER)) ?? (await get(s.texture, size));
       if (map) m.map = map; else m.color.set("#83878c");
       if (s.cutout) { m.alphaTest = 0.4; m.side = DoubleSide; }
     }
-    scene.add(new Mesh(s.geometry, m));
+    scene.add(new Mesh(worn(s), m));
   }));
 
   // Fitted to the aircraft itself, not to a box around it.

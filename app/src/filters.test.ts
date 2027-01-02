@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { Choice, Lists } from "./api.ts";
-import { fit, fold, mentions, narrowing, NONE, offered, picksAircraft, query, type Key, type Only } from "./filters.ts";
+import { fit, fold, mentions, narrowing, NONE, offered, picksShown, query, type Key, type Only } from "./filters.ts";
 
 const c = (value: string, dep?: Choice["dep"]): Choice => ({ value, name: value, count: 1, dep });
 const v = (id: string, country: string, type: string, ...classes: string[]) => c(id, { vehicleCountry: [country], vehicleType: [type], vehicleClass: classes });
 const lists: Lists = {
   vehicleCountry: [c("japan"), c("usa")],
   vehicleType: ["aircraft", "helicopter", "ship", "tank"].map((t) => c(t)),
-  vehicleClass: [c("fighter", { vehicleType: ["aircraft"] }), c("jet_fighter", { vehicleType: ["aircraft"] }), c("attack_helicopter", { vehicleType: ["helicopter"] }), c("medium_tank", { vehicleType: ["tank"] })],
+  vehicleClass: [c("fighter", { vehicleType: ["aircraft"] }), c("jet_fighter", { vehicleType: ["aircraft"] }), c("attack_helicopter", { vehicleType: ["helicopter"] }), c("medium_tank", { vehicleType: ["tank"] }), c("destroyer", { vehicleType: ["ship"] })],
   vehicle: [v("f_2a", "japan", "aircraft", "fighter", "jet_fighter"), v("a6m2", "japan", "aircraft", "fighter"), v("ah_1s", "japan", "helicopter", "attack_helicopter"), v("type_90", "japan", "tank", "medium_tank"), v("f_16a", "usa", "aircraft", "fighter", "jet_fighter")],
 };
 const only = (o: Partial<Only>): Only => ({ ...NONE, ...o });
 const list = (key: Key, o: Partial<Only>, tagged = false) => offered(lists, only(o), key, tagged).map((x) => x.value);
 
 describe("the filters of WT Live", () => {
-  it("offers aircraft and helicopters until a type is chosen", () => {
-    expect(list("vehicleClass", {})).toEqual(["fighter", "jet_fighter", "attack_helicopter"]);
-    expect(list("vehicle", {})).toEqual(["f_2a", "a6m2", "ah_1s", "f_16a"]);
+  it("offers what the app can show until a type is chosen", () => {
+    expect(list("vehicleClass", {})).toEqual(["fighter", "jet_fighter", "attack_helicopter", "medium_tank"]);
+    expect(list("vehicle", {})).toEqual(["f_2a", "a6m2", "ah_1s", "type_90", "f_16a"]);
     expect(list("vehicle", { vehicleType: "tank" })).toEqual(["type_90"]);
     expect(list("vehicle", { vehicleType: "all" })).toHaveLength(5);
-    expect(list("vehicleClass", {}, true)).toHaveLength(4);
+    expect(list("vehicleClass", {}, true)).toHaveLength(5);
   });
   it("narrows the later filters by the earlier ones, never the other way", () => {
     expect(list("vehicle", { vehicleCountry: "japan", vehicleClass: "jet_fighter" })).toEqual(["f_2a"]);
@@ -33,7 +33,7 @@ describe("the filters of WT Live", () => {
     expect(fit(lists, { ...f2, vehicleCountry: "usa" })).toEqual(only({ vehicleCountry: "usa", vehicleClass: "jet_fighter" }));
     expect(fit(lists, { ...f2, vehicleType: "tank" })).toEqual(only({ vehicleCountry: "japan", vehicleType: "tank" }));
     expect(fit(lists, { ...f2, vehicleClass: "attack_helicopter" })).toEqual(only({ vehicleCountry: "japan", vehicleClass: "attack_helicopter" }));
-    expect(fit(lists, only({ vehicleClass: "medium_tank", vehicle: "type_90" }))).toEqual(NONE);
+    expect(fit(lists, only({ vehicleClass: "destroyer" }))).toEqual(NONE);
     expect(fit(lists, only({ vehicleClass: "medium_tank", vehicle: "type_90" }), true).vehicle).toBe("type_90");
   });
   it("forgets what the site no longer lists", () => {
@@ -42,8 +42,8 @@ describe("the filters of WT Live", () => {
   it("asks the site only for what narrows, and picks aircraft itself", () => {
     expect(narrowing(only({ vehicleCountry: "japan", vehicleType: "all" }))).toEqual({ vehicleCountry: "japan" });
     expect(narrowing(NONE)).toEqual({});
-    expect([picksAircraft(NONE, false), picksAircraft(only({ vehicleCountry: "japan" }), false)]).toEqual([true, true]);
-    expect([picksAircraft(NONE, true), picksAircraft(only({ vehicleType: "all" }), false), picksAircraft(only({ vehicleClass: "fighter" }), false), picksAircraft(only({ vehicle: "f_2a" }), false)]).toEqual([false, false, false, false]);
+    expect([picksShown(NONE, false), picksShown(only({ vehicleCountry: "japan" }), false)]).toEqual([true, true]);
+    expect([picksShown(NONE, true), picksShown(only({ vehicleType: "all" }), false), picksShown(only({ vehicleClass: "fighter" }), false), picksShown(only({ vehicle: "f_2a" }), false)]).toEqual([false, false, false, false]);
   });
   it("sends a model with its nation and type", () => {
     expect(query(only({ vehicle: "f_2a" }), lists)).toEqual({ vehicleCountry: "japan", vehicleType: "aircraft", vehicle: "f_2a" });

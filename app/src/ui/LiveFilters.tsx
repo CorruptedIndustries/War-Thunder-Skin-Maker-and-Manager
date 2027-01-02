@@ -1,7 +1,7 @@
 /** The filters of WT Live's own page: nation, type, class and model, each narrowed by the ones before it. */
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Lists } from "../api.ts";
-import { fold, narrowing, NONE, offered, short, typeShown, type Key } from "../filters.ts";
+import { fold, narrowing, NONE, offered, short, SHOWN, typeShown, type Key } from "../filters.ts";
 import { NATIONS, useFlags, useNations } from "../fleet.ts";
 import { useText } from "../i18n.ts";
 import { useLive } from "../live.ts";
@@ -90,7 +90,7 @@ export function LiveFilters({ lists }: { lists: Lists }) {
   const countries = offered(lists, only, "vehicleCountry").sort((a, b) => place(NATIONS, a.value) - place(NATIONS, b.value)).map((c) => ({ value: c.value, label: nationName(c.value)!, count: c.count, icon: flags[c.value] }));
   const listed = [...lists.vehicleType].sort((a, b) => place(TYPES, a.value) - place(TYPES, b.value));
   const types: Option[] = [
-    ...(tagged ? [] : [{ value: "", label: t("liveAir"), count: listed.reduce((n, c) => n + (c.value === "aircraft" || c.value === "helicopter" ? c.count : 0), 0) }]),
+    ...(tagged ? [] : [{ value: "", label: t("liveAir"), count: listed.reduce((n, c) => n + (SHOWN.includes(c.value) ? c.count : 0), 0) }]),
     ...listed.map((c) => ({ value: c.value, label: typeName[c.value] ?? c.name, count: c.count })),
     { value: "all", label: t("everything") },
   ];
@@ -98,7 +98,7 @@ export function LiveFilters({ lists }: { lists: Lists }) {
   const classes = offered(lists, only, "vehicleClass", tagged).map((c) => ({ value: c.value, label: c.name, count: c.count, group: typeName[c.dep?.vehicleType?.[0] ?? ""] }));
   // The app's own names where it knows the vehicle, by nation and then by name.
   const models = useMemo(() => offered(lists, only, "vehicle", tagged).map((c) => {
-    const v = byId.get(c.value), nation = c.dep?.vehicleCountry?.[0] ?? "";
+    const v = byId.get(c.value.toLowerCase()), nation = c.dep?.vehicleCountry?.[0] ?? "";
     return { value: c.value, label: v?.name ?? c.name, count: c.count, nation, group: nationName(nation), words: [v?.name ?? "", v?.short ?? "", c.name, c.value] };
   }).sort((a, b) => place(NATIONS, a.nation) - place(NATIONS, b.nation) || a.label.localeCompare(b.label, lang, { numeric: true })), [lists, only, tagged, byId, nations, lang]);
 

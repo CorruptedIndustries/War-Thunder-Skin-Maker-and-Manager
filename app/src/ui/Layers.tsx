@@ -165,7 +165,7 @@ function Styles({ l }: { l: Coat }) {
 
 function Inspector({ onText }: { onText(d: Decal): void }) {
   const t = useText(), label = useLabel(), l = useApp((s) => s.project!.layers.find((x) => x.id === s.selected)), { patch } = useApp.getState();
-  const quiet = useQuiet(), photo = useRef<HTMLInputElement>(null);
+  const quiet = useQuiet(), photo = useRef<HTMLInputElement>(null), tank = useApp((s) => !!s.facts?.tank);
   if (!l) return null;
   const q = (c: Partial<Coat> | Partial<Decal> | Partial<Layer>) => quiet.change(l.id, c as Partial<Layer>);
   const within = l.kind === "decal" && inside(l.sets), erased = l.kind !== "paint" && !!l.erased?.length;
@@ -208,10 +208,11 @@ function Inspector({ onText }: { onText(d: Decal): void }) {
         </>}
         {erased && <button type="button" className="ticked" onClick={() => patch(l.id, { erased: undefined })}>{t("unerase")}</button>}
         <Slider label={t("opacity")} value={l.opacity} min={0} max={1} format={percent} onChange={(opacity) => q({ opacity })} onDone={quiet.done} />
-        <Slider label={t("detail")} value={l.detail} min={0} max={1} format={percent} onChange={(detail) => q({ detail })} onDone={quiet.done} />
+        <Slider label={t(tank ? "wear" : "detail")} value={l.detail} min={0} max={1} format={percent} onChange={(detail) => q({ detail })} onDone={quiet.done} />
         <div className="line spread"><span>{t("blend")}</span><Select label={t("blend")} value={l.blend} onChange={(blend) => patch(l.id, { blend })} options={BLENDS.map((b) => ({ value: b, label: t(`blend_${b}`) }))} /></div>
         <div className="finishes" role="radiogroup" aria-label={t("finish")}>
-          {FINISHES.map((f) => <button key={f} type="button" role="radio" aria-checked={l.finish === f} data-finish={f} onClick={() => patch(l.id, { finish: f })}><i /><span>{t(`finish_${f}`)}</span></button>)}
+          {/* The game shows no metal under the paint of a tank, so there would be nothing to see. */}
+          {FINISHES.filter((f) => !tank || (f !== "metal" && f !== "chrome")).map((f) => <button key={f} type="button" role="radio" aria-checked={l.finish === f} data-finish={f} onClick={() => patch(l.id, { finish: f })}><i /><span>{t(`finish_${f}`)}</span></button>)}
         </div>
       </div>
     </div>
@@ -229,7 +230,7 @@ export function Dock({ onText, onImage }: { onText(d?: Decal): void; onImage(): 
 }
 
 function Parts() {
-  const t = useText(), parts = useApp((s) => s.parts), flat = useApp((s) => s.flat), model = useApp((s) => s.project!.model);
+  const t = useText(), parts = useApp((s) => s.parts), flat = useApp((s) => s.flat), model = useApp((s) => s.project!.model), tank = useApp((s) => !!s.facts?.tank);
   const label = (x: string) => x.replace(new RegExp(`^${model}_?`), "").replace(/_[ca]$|^[ca]$/, "").replaceAll("_", " ").trim() || t("main");
   return (
     <section className="panel parts">
@@ -238,7 +239,7 @@ function Parts() {
         if (!list.length) return null;
         return (
           <div key={role} className="part-group">
-            <h3><i>{`0${n + 1}`}</i>{t(role)}</h3>
+            <h3><i>{`0${n + 1}`}</i>{t(tank && role === "stores" ? "extras" : tank && role === "details" ? "fittings" : role)}</h3>
             {role === "cockpit" && <p className="note">{t("cockpitNote")}</p>}
             {list.map((p) => (
               <div key={p.key} className="part" data-off={!p.visible} aria-current={p.key === flat}>

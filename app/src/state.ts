@@ -5,7 +5,7 @@ import { FIRST_LIGHT, type Lighting } from "./engine/light.ts";
 import { firstLanguage, gameLanguage } from "./languages.ts";
 import { useLive } from "./live.ts";
 import { pretty, wornBy, type Chosen, type Pick as Picked, type Worn } from "./wardrobe.ts";
-import { COMMON, upgrade, type Layer, type Paint, type Project, type Stroke } from "./engine/types.ts";
+import { COMMON, filesOf, upgrade, type Layer, type Paint, type Project, type Stroke } from "./engine/types.ts";
 
 export type Screen = "planes" | "projects" | "library" | "live" | "editor";
 /** `game`: laid out and coloured like War Thunder's own menus. `house`: a look of its own, set aside for now. */
@@ -45,7 +45,7 @@ type App = {
   recent: string[];
 
   /** What the 3D view shows outside the editor. */
-  viewing: { key: string; model: string; name: string; base: Project["base"] } | null;
+  viewing: { key: string; model: string; vehicle: string; name: string; base: Project["base"] } | null;
   project: Project | null;
   history: History;
   selected: string | null;
@@ -184,7 +184,7 @@ export const useApp = create<App>((set, get) => ({
     if (!skin) return get().open(v);
     try {
       const map = await call<Replace[]>("skin_map", { id: skin.id, vehicle: v.id });
-      get().open(v, { skin: skin.id, files: Object.fromEntries(map.map((r) => [r.from, r.to])) }, `${pretty(skin.name)} 2`);
+      get().open(v, { skin: skin.id, files: filesOf(map) }, `${pretty(skin.name)} 2`);
     } catch (e) { get().fail(e); }
   },
 

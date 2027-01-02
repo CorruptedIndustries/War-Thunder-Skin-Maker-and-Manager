@@ -1,10 +1,11 @@
 import {
   AddEquation, BufferAttribute, BufferGeometry, Camera, Color, CustomBlending, DstColorFactor, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter,
   MaxEquation, Mesh, NearestFilter, NoBlending, NoColorSpace, OneFactor, OneMinusSrcAlphaFactor, OneMinusSrcColorFactor, RawShaderMaterial, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, Scene,
-  Texture, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, ZeroFactor, type IUniform, type Side, DoubleSide,
+  DataTexture, Texture, UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, ZeroFactor, type IUniform, type Side, DoubleSide,
 } from "three";
 import * as glsl from "./shaders.ts";
 import type { PartSet } from "./model.ts";
+import type { Under } from "./surface.ts";
 import { STYLES, type Blend, type Coat, type Decal, type Finish, type Layer, type Stroke } from "./types.ts";
 
 const { SEGMENTS } = glsl;
@@ -26,6 +27,11 @@ export type Canvas = {
   extra?: PartSet;
   /** The padding already knows the walls. */
   joined?: boolean;
+  /** A tank: `out` holds only the paint, multiplied by how solid it is, and this is what lies under it. */
+  under?: Under;
+  ground?: WebGLRenderTarget;
+  /** The stroke in progress, which grows from picture to picture. Each canvas has its own: in a shared one they would show each other's. */
+  stroke?: WebGLRenderTarget;
 };
 
 export type Live = { layer: string; stroke: Stroke };
@@ -67,6 +73,9 @@ function onGlass(m: RawShaderMaterial) {
   return m;
 }
 const NEEDS_UNDER = new Set<Blend>(["overlay", "color"]);
+const MODES: Record<Blend, number> = { overlay: 0, color: 1, multiply: 2, screen: 3, add: 4, normal: -1 };
+/** Starts empty, and its alpha says where it is painted: cockpit glass, and the skin of a tank. */
+const alone = (c: Canvas) => !!c.set.pane || !!c.under;
 
 /** Red is gloss and blue is metal in the game's surface texture; green and alpha are the relief and stay untouched. */
 const FINISH: Record<Finish, [number, number] | null> = { keep: null, matte: [0.12, 0], satin: [0.45, 0], gloss: [0.82, 0], metal: [0.55, 1], chrome: [0.97, 1] };
@@ -97,12 +106,15 @@ export class Painter {
   private baseMat = material(glsl.QUAD_VS, glsl.BASE_FS, { tBase: null });
   private paneMat = material(glsl.QUAD_VS, glsl.PANE_FS, { tBase: null });
   private straightMat = material(glsl.QUAD_VS, glsl.STRAIGHT_FS, { tBase: null });
-  private coat = material(glsl.QUAD_VS, glsl.COAT_FS, { tBase: null, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), color: new Color() });
+  private coat = material(glsl.QUAD_VS, glsl.COAT_FS, { tBase: null, wears: 0, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), color: new Color() });
   private camo = material(glsl.FLAT_VS, glsl.CAMO_FS, { style: 1, colors: [0, 1, 2, 3].map(() => new Color()), count: 2, scale: 1, soft: 0, seed: 1, angle: 0, lo: new Vector3(), hi: new Vector3() });
-  private paintMat = material(glsl.QUAD_VS, glsl.PAINT_FS, { tBase: null, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), tPaint: null, tMask: null, tOffset: null, live: false, erase: false, color: new Color(), strength: 1 });
+  private paintMat = material(glsl.QUAD_VS, glsl.PAINT_FS, { tBase: null, wears: 0, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), tPaint: null, tMask: null, tOffset: null, live: false, erase: false, color: new Color(), strength: 1 });
   private combine = material(glsl.QUAD_VS, glsl.COMBINE_FS, { tUnder: null, tLayer: null, mode: 0 });
+  private overlay = material(glsl.QUAD_VS, glsl.OVERLAY_FS, { tUnder: null, tLayer: null, tGround: null, mode: 0 });
+  private pattern = material(glsl.PATTERN_VS, glsl.PATTERN_FS, { tCamo: null });
+  private groundMat = material(glsl.QUAD_VS, glsl.GROUND_FS, { tOwn: null, tPattern: null, tOffset: null });
   private decal = blend(material(glsl.FLAT_VS, glsl.DECAL_FS, { tImage: null, center: new Vector3(), right: new Vector3(), up: new Vector3(), dir: new Vector3(), size: new Vector3(), flip: new Vector2(1, 1), both: 0 }), "over");
-  private shift = material(glsl.QUAD_VS, glsl.SHIFT_FS, { tBase: null, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), tPaint: null, tOffset: null });
+  private shift = material(glsl.QUAD_VS, glsl.SHIFT_FS, { tBase: null, wears: 0, detail: 0, opacity: 1, tKeep: null, keep: 0, finish: new Vector4(0, 0, 0, 0), tPaint: null, tOffset: null });
   /** Size of the whole aircraft, for patterns that run from one end to the other. */
   bounds = { lo: new Vector3(), hi: new Vector3(1, 1, 1) };
 
@@ -154,8 +166,24 @@ export class Painter {
     return t;
   }
 
-  create(set: PartSet, base: Texture, size: number, surface: Texture | null = null): Canvas {
-    return { set, size, base, surface, finished: null, offset: this.spread([set], size), out: this.target(size, "rgba", true), paint: new Map(), keep: this.tyres(set, size) };
+  /** Nothing painted: what a tank's canvas starts from. */
+  readonly clean = (() => { const t = new DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; })();
+
+  create(set: PartSet, base: Texture, size: number, surface: Texture | null = null, under?: Under): Canvas {
+    return { set, size, base, surface, under, finished: null, offset: this.spread([set], size), out: this.target(size, "rgba", true), paint: new Map(), keep: under ? null : this.tyres(set, size) };
+  }
+
+  /** What a tank shows without paint, for what has to see it: blending, the flat view and the colour picker. Made when first asked for. */
+  ground(c: Canvas): Texture | null {
+    if (!c.under || !c.set.geometry.getAttribute("camo")) return null;
+    if (!c.ground) {
+      const pattern = this.temp(c.size, "rgba", "pattern");
+      this.draw(pattern, c.set.geometry, this.pattern, { tCamo: c.under.camo }, true);
+      c.ground = this.target(c.size, "rgba", true);
+      this.draw(c.ground, this.quad, this.groundMat, { tOwn: c.under.own, tPattern: pattern.texture, tOffset: c.offset.texture });
+      this.remip(c.ground);
+    }
+    return c.ground.texture;
   }
 
   /** For every texel the way to the nearest one that is on the model. */
@@ -194,6 +222,8 @@ export class Painter {
     c.offset.dispose();
     c.out.dispose();
     c.finished?.dispose();
+    c.ground?.dispose(); c.ground = undefined;
+    c.stroke?.dispose(); c.stroke = undefined;
     c.paint.forEach((p) => p.target.dispose());
     c.paint.clear();
   }
@@ -287,7 +317,7 @@ export class Painter {
   private gone(c: Canvas, l: Coat, live: Stroke | null): Texture | null {
     const baked = l.erased?.length ? this.bakeStrokes(c, `${l.id} erased`, l.erased, true) : null;
     if (!live) return baked?.texture ?? null;
-    const mask = this.temp(c.size, "mask", "live"), both = this.temp(c.size, "rgba", "gone"), from = this.liveFrom.get(c.set.key) ?? 0;
+    const mask = (c.stroke ??= this.target(c.size, "mask")), both = this.temp(c.size, "rgba", "gone"), from = this.liveFrom.get(c.set.key) ?? 0;
     this.strokeMask(c, live, mask, from, from === 0);
     this.liveFrom.set(c.set.key, live.points.length / 6);
     if (baked) this.draw(both, this.quad, this.baseMat, { tBase: baked.texture }, true); else this.clear(both);
@@ -343,10 +373,10 @@ export class Painter {
     for (const l of layers) {
       const drawing = live?.layer === l.id && this.on(c, live.stroke.sets).length ? live.stroke : null;
       if (!l.visible || l.opacity <= 0) continue;
-      const end = { tBase: c.base, detail: l.detail, opacity: l.opacity, tKeep: c.keep?.texture ?? null, keep: c.keep && l.kind === "coat" ? 1 : 0 };
+      const end = { tBase: c.under?.own ?? c.base, wears: c.under ? 1 : 0, detail: l.detail, opacity: l.opacity, tKeep: c.keep?.texture ?? null, keep: c.keep && l.kind === "coat" ? 1 : 0 };
       if (l.kind === "paint") {
         const baked = this.bakeStrokes(c, l.id, l.strokes);
-        const mask = this.temp(c.size, "mask", "live");
+        const mask = drawing ? (c.stroke ??= this.target(c.size, "mask")) : this.temp(c.size, "mask");
         if (drawing) {
           const from = this.liveFrom.get(key) ?? 0;
           this.strokeMask(c, drawing, mask, from, from === 0);
@@ -378,7 +408,7 @@ export class Painter {
     }
     // Vector4 starts as 0,0,0,1; the last number is what switches the finish on.
     const none = new Vector4(0, 0, 0, 0);
-    this.draw(c.out, this.quad, c.set.pane ? this.paneMat : this.baseMat, { tBase: c.base }, true);
+    this.draw(c.out, this.quad, alone(c) ? this.paneMat : this.baseMat, { tBase: c.base }, true);
     for (const s of steps) s.run(c.out, none);
     this.remip(c.out);
 
@@ -398,7 +428,13 @@ export class Painter {
       this.mesh.onAfterRender = () => gl.colorMask(true, true, true, true);
       this.draw(to, this.quad, mix(m, "normal"), { ...uniforms, finish });
       this.mesh.onBeforeRender = this.mesh.onAfterRender = () => {};
-    } else if (c.set.pane) {
+    } else if (c.under && how !== "normal") {
+      const [under, layer] = [this.temp(c.size, "rgba", "under"), this.temp(c.size, "rgba", "layer")], ground = this.ground(c);
+      this.draw(under, this.quad, this.baseMat, { tBase: to.texture });
+      m.blending = NoBlending;
+      this.draw(layer, this.quad, m, { ...uniforms, finish }, true);
+      this.draw(to, this.quad, this.overlay, { tUnder: under.texture, tLayer: layer.texture, tGround: ground, mode: MODES[how] });
+    } else if (alone(c)) {
       this.draw(to, this.quad, onGlass(m), { ...uniforms, finish });
     } else if (NEEDS_UNDER.has(how)) {
       const [under, layer] = [this.temp(c.size, "rgba", "under"), this.temp(c.size, "rgba", "layer")];
@@ -472,7 +508,7 @@ export class Painter {
 
   /** What was painted, as the game wants it. */
   private final(c: Canvas) {
-    if (!c.set.pane) return c.out;
+    if (!alone(c)) return c.out;
     const t = this.temp(c.size, "rgba", "straight");
     this.draw(t, this.quad, this.straightMat, { tBase: c.out.texture }, true);
     return t;
@@ -488,8 +524,13 @@ export class Painter {
   again(c: Canvas, which: "out" | "finished" = "out") { return this.resample((which === "out" ? this.final(c) : c.finished!).texture, c.size); }
 
   colorAt(c: Canvas, u: number, v: number) {
-    const px = new Uint8Array(4);
-    this.renderer.readRenderTargetPixels(c.out, Math.min(c.size - 1, Math.floor(u * c.size)), Math.min(c.size - 1, Math.floor(v * c.size)), 1, 1, px);
+    const px = new Uint8Array(4), at = [Math.min(c.size - 1, Math.floor(u * c.size)), Math.min(c.size - 1, Math.floor(v * c.size))] as const;
+    this.renderer.readRenderTargetPixels(c.out, ...at, 1, 1, px);
+    if (c.under && px[3] < 255 && this.ground(c)) {
+      const under = new Uint8Array(4);
+      this.renderer.readRenderTargetPixels(c.ground!, ...at, 1, 1, under);
+      for (let i = 0; i < 3; i++) px[i] = Math.min(255, Math.round(px[i] + under[i] * (1 - px[3] / 255)));
+    }
     return `#${[...px.subarray(0, 3)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
   }
 }

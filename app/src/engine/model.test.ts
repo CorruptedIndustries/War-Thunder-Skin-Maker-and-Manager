@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { untile, wrap } from "./model.ts";
+import { describe, expect, it, test } from "vitest";
+import { camouflaged, untile, wrap } from "./model.ts";
+import { filesOf, replacesOf } from "./types.ts";
 
 describe("wrap", () => {
   it("adds nothing for what stays inside the texture", () => expect(wrap(new Float32Array([0, 0, 1, 0, 0, 1]), new Uint32Array([0, 1, 2])).from).toEqual([]));
@@ -30,4 +31,17 @@ describe("untile", () => {
     const r = untile(new Float32Array([-0.9, -0.9, -0.1, -0.9, -0.9, -0.1]), new Uint32Array([0, 1, 2]));
     r.extraUv.forEach((v) => { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); });
   });
+});
+
+test("what of a tank is painted", () => {
+  const s = (camo?: string, cutout = false) => ({ camo, cutout }), hull = s("ger_camo_bronzegruen"), crew = s("ger_camo_inside_elfebein"), gun = s("mg_m240_c"), net = s("ger_camo_bronzegruen", true), track = s();
+  expect([...camouflaged([hull, crew, gun, net, track])]).toEqual([hull]);
+  // The captured Mark IV has only the dark colour tanks have inside.
+  expect([...camouflaged([crew, gun, track])]).toEqual([crew]);
+  expect(camouflaged([gun, track]).size).toBe(0);
+});
+test("the picture that lies over a tank is told from the one in its place", () => {
+  const map = [{ from: "hull_c", to: "a.dds", slot: "camo_skin_tex" }, { from: "hull_c", to: "b.dds" }, { from: "ger_camo", to: "c.dds" }];
+  expect(filesOf(map)).toEqual({ "hull_c@over": "a.dds", hull_c: "b.dds", ger_camo: "c.dds" });
+  expect(replacesOf(filesOf(map))).toEqual(map);
 });

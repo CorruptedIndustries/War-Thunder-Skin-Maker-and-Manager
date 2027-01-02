@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { filesOf } from "../engine/types.ts";
 import { call, desktop, type Replace, type Skin, type Vehicle } from "../api.ts";
 import { pictureOf, useSheet, CELL } from "../fleet.ts";
 import { useText } from "../i18n.ts";
@@ -26,7 +27,7 @@ export function useShown(v: Vehicle | null | undefined, skin: Skin | null, name?
     const id = setTimeout(async () => {
       try {
         const map = skin ? await call<Replace[]>("skin_map", { id: skin.id, vehicle: v.id }) : null;
-        if (on) useApp.setState({ viewing: { key, model: v.model, name: label!, base: skin && map && { skin: skin.id, files: Object.fromEntries(map.map((r) => [r.from, r.to])) } } });
+        if (on) useApp.setState({ viewing: { key, model: v.model, vehicle: v.id, name: label!, base: skin && map && { skin: skin.id, files: filesOf(map) } } });
       } catch (e) { if (on) useApp.getState().fail(e); }
     }, 120);
     return () => { on = false; clearTimeout(id); };

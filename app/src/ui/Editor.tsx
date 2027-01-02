@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call } from "../api.ts";
 import type { Tool } from "../engine/stage.ts";
 import type { Decal } from "../engine/types.ts";
+import { isTank } from "../fleet.ts";
 import { useText } from "../i18n.ts";
 import { useApp } from "../state.ts";
 import { addCoat, addImage, addTaped, addText, duplicate, FONTS, remove, sit } from "./actions.ts";
@@ -28,10 +29,10 @@ function TextDialog({ edit, onClose }: { edit?: Decal; onClose(): void }) {
   );
 }
 
-function Keys({ onClose }: { onClose(): void }) {
+function Keys({ tank, onClose }: { tank: boolean; onClose(): void }) {
   const t = useText();
   const rows: [string, string][] = [
-    ...TOOLS.map((x) => [x.key, t(x.id)] as [string, string]), ["C", t("sitIn")], [t("rightClick"), t("key_menu")], ["M", t("mirror")], [`[  ]  ·  Alt ${t("wheel")}`, t("key_size")], [t("whilePainting"), t("key_line")], [t("rightDrag"), t("key_turn")], [t("middleDrag"), t("key_pan")],
+    ...TOOLS.map((x) => [x.key, t(x.id)] as [string, string]), ...(tank ? [] : [["C", t("sitIn")] as [string, string]]), [t("rightClick"), t("key_menu")], ["M", t("mirror")], [`[  ]  ·  Alt ${t("wheel")}`, t("key_size")], [t("whilePainting"), t("key_line")], [t("rightDrag"), t("key_turn")], [t("middleDrag"), t("key_pan")],
     [t("whileTurning"), t("key_snap")], ["Ctrl V", t("key_image")], ["Ctrl D", t("duplicate")], ["Del", t("delete")], [t("eyeClick"), t("key_solo")], ["Ctrl Z  ·  Ctrl Y", `${t("undo")}, ${t("redo")}`],
   ];
   return <Dialog title={t("keys")} onClose={onClose}><dl className="keys">{rows.map(([k, v]) => <div key={k}><dt className="mono">{k}</dt><dd>{v}</dd></div>)}</dl><div className="actions"><button type="button" className="primary" onClick={onClose}>{t("close")}</button></div></Dialog>;
@@ -42,7 +43,7 @@ export function Editor() {
   const [dialog, setDialog] = useState<null | "text" | "export" | "keys" | Decal>(null);
   const file = useRef<HTMLInputElement>(null), pickImage = () => file.current?.click(), print = useRef<HTMLInputElement>(null);
   const setBrush = (b: Partial<typeof s.brush>) => useApp.setState((x) => ({ brush: { ...x.brush, ...b } }));
-  const plane = s.vehicles.find((v) => v.id === project.vehicle);
+  const plane = s.vehicles.find((v) => v.id === project.vehicle), tank = isTank(plane);
 
   const leave = async () => {
     await sit(false);
@@ -72,7 +73,7 @@ export function Editor() {
       if (tool) useApp.setState({ tool: tool.id });
       else if (k === "[" || k === "]") setBrush({ radius: Math.min(3, Math.max(0.005, a.brush.radius * (k === "]" ? 1.2 : 1 / 1.2))) });
       else if (k === "m") setBrush({ mirror: !a.brush.mirror });
-      else if (k === "c") void sit(a.seat !== "in");
+      else if (k === "c" && !tank) void sit(a.seat !== "in");
       else if (k === "?") setDialog("keys");
       else if ((k === "delete" || k === "backspace") && l && !l.locked) remove(l);
       else if (k === "escape") useApp.setState({ selected: null, tool: "move" });
@@ -81,7 +82,7 @@ export function Editor() {
     window.addEventListener("keydown", key);
     window.addEventListener("paste", paste);
     return () => { window.removeEventListener("keydown", key); window.removeEventListener("paste", paste); };
-  }, [dialog]);
+  }, [dialog, tank]);
 
   const paints = s.tool === "brush" || s.tool === "eraser";
   return (
@@ -105,7 +106,7 @@ export function Editor() {
         {TOOLS.map((x) => <IconButton key={x.id} icon={x.icon} label={t(x.id)} keys={x.key} on={s.tool === x.id} onClick={() => useApp.setState({ tool: x.id })} />)}
         <hr />
         <IconButton icon="image" label={t("image")} onClick={pickImage} />
-        <IconButton icon="tape" label={t("tapeUp")} onClick={() => print.current?.click()} />
+        {!tank && <IconButton icon="tape" label={t("tapeUp")} onClick={() => print.current?.click()} />}
         <IconButton icon="text" label={t("text")} onClick={() => setDialog("text")} />
         <IconButton icon="camo" label={t("camo")} onClick={() => addCoat("splinter")} />
         <IconButton icon="coat" label={t("coat")} onClick={() => addCoat("solid")} />
@@ -126,13 +127,13 @@ export function Editor() {
       </div>
 
       <div className="views">
-        <button type="button" className="sit" aria-pressed={s.seat === "in"} data-busy={s.seat === "coming" || undefined} onClick={() => void sit(s.seat !== "in")}>{t(s.seat === "in" ? "getOut" : "cockpit")}</button>
-        <i />
+        {!tank && <><button type="button" className="sit" aria-pressed={s.seat === "in"} data-busy={s.seat === "coming" || undefined} onClick={() => void sit(s.seat !== "in")}>{t(s.seat === "in" ? "getOut" : "cockpit")}</button>
+        <i /></>}
         {(["left", "right", "top", "bottom", "front", "back"] as const).map((v) => <button key={v} type="button" onClick={() => void sit(false).then(() => stage?.view(v))}>{t(v === "back" ? "rear" : v)}</button>)}
         <i />
         {(["studio", "day", "dusk"] as const).map((l) => <button key={l} type="button" aria-pressed={s.lighting === l} onClick={() => useApp.getState().setLight(l)}>{t(l === "studio" && s.look === "game" ? "overcast" : l)}</button>)}
         <i />
-        <IconButton icon="wheels" label={t("wheels")} on={s.wheels} onClick={() => s.show({ wheels: !s.wheels })} />
+        {!tank && <IconButton icon="wheels" label={t("wheels")} on={s.wheels} onClick={() => s.show({ wheels: !s.wheels })} />}
         <IconButton icon="camera" label={t("picture")} onClick={() => void savePicture(project.title)} />
       </div>
       <p className="hint" data-on={s.shared && (paints || !!s.selected)}>{t("shared")}</p>
@@ -141,7 +142,7 @@ export function Editor() {
       <LayerMenu />
 
       {dialog === "text" && <TextDialog onClose={() => setDialog(null)} />}
-      {dialog === "keys" && <Keys onClose={() => setDialog(null)} />}
+      {dialog === "keys" && <Keys tank={tank} onClose={() => setDialog(null)} />}
       {dialog === "export" && <ExportDialog onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && <TextDialog edit={dialog} onClose={() => setDialog(null)} />}
     </main>

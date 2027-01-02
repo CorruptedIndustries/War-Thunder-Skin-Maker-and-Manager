@@ -22,10 +22,24 @@ const worth = (s: Stance) => RANK[s.kind] - (s.sunk ? 1 : 0) + (s.skids ? 1 : 0)
 export const places = (s: PartSet, down: boolean) => (down && s.down ? s.down.position : s.geometry.getAttribute("position"));
 
 export function stance(model: Model, down: boolean): Stance {
+  if (model.tank) return { x: (model.min[0] + model.max[0]) / 2, y: tracks(model), tilt: 0, kind: "wheels", touch: [] };
   // A gear door can hang lower than the tyre, so wheels go first; tail skids and floats have other names.
   const a = stands(model, down, WHEEL);
   const b = stands(model, down, FOOT);
   return worth(b) > worth(a) ? b : a;
+}
+
+/** The height a tank stands at: that of its tracks, or of its wheels when it has none. Chains and aprons may hang lower. */
+function tracks(model: Model) {
+  for (const name of [/^track_[lr]/, /^wheel_/]) {
+    let low = Infinity;
+    for (const s of model.sets) {
+      const P = s.geometry.getAttribute("position"), I = s.geometry.index!;
+      for (const p of s.parts) if (!p.hidden && name.test(p.node)) for (let i = p.start; i < p.start + p.count; i++) low = Math.min(low, P.getY(I.getX(i)));
+    }
+    if (low < Infinity) return low;
+  }
+  return model.min[1];
 }
 
 function stands(model: Model, down: boolean, names: RegExp): Stance {

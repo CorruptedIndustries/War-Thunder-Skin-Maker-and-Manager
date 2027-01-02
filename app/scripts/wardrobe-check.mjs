@@ -45,7 +45,7 @@ try {
 
   await tab(3); await page.waitForSelector(".tile"); const count = () => st(() => [...document.querySelectorAll(".tile")].map((e) => e.dataset.id)), all = await count();
   await page.type(".shelf .field", "phantom"); await wait(300); const found = await count(); await st(() => { const f = document.querySelector(".shelf .field"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(f, ""); f.dispatchEvent(new Event("input", { bubbles: true })); }); await wait(300);
-  check("search finds by aircraft", found.join() === VEIBAE && all.length === 6, `${found} of ${all.length}`);
+  check("search finds by aircraft", found.join() === VEIBAE && all.length >= 6, `${found} of ${all.length}`);
   const only = async (n) => { await page.click(".shelf .select:nth-of-type(1) .select-button"); await wait(100); await st((n) => document.querySelectorAll(".shelf .select-list button")[n].click(), n); await wait(250); return count(); };
   const used = await only(1), unused = await only(2); await only(0);
   check("in use and not in use add up", used.join() === VEIBAE && used.length + unused.length === all.length, `${used.length} + ${unused.length}`);

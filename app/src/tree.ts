@@ -51,7 +51,9 @@ export function layout(all: Vehicle[]): Tree {
 /** People write the same aircraft as #f_4ej, #f4ej or #f_4; the search takes several and returns posts with any of them. */
 export function tagsFor(v: Vehicle): string[] {
   const line = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-  const first = line(v.short.split(" ")[0]), id = line(v.id), out = new Set([id, id.replaceAll("_", ""), first, first.replaceAll("_", "")]);
+  const id = line(v.id);
+  // "F-4EJ Phantom II" is known by its first word. A tank's first word is "Type", "Leopard" or "Object", so it goes by all of its name, and by its id without the nation.
+  const name = line(v.kind === "army" ? v.short : v.short.split(" ")[0]), ids = v.kind === "army" ? [id, id.replace(/^[a-z]{2,4}_/, "")] : [id], out = new Set([...ids, name].flatMap((t) => [t, t.replaceAll("_", "")]));
   // One or two characters would match half the site.
   return [...out].filter((t) => t.length > 2 && !/^\d+$/.test(t));
 }
@@ -63,11 +65,14 @@ export function matcher(all: Vehicle[]) {
   for (const v of [...all].sort((a, b) => b.short.length - a.short.length)) for (const t of tagsFor(v)) { names.set(plain(t), v); }
   const families = new Map<string, Vehicle>();
   for (const [n, v] of names) { const f = /^[a-z]{1,4}\d{1,3}/.exec(n)?.[0]; if (f && f.length > 2 && !names.has(f)) families.set(f, v); }
+  const tanks = new Set([...names].filter(([, v]) => v.kind === "army").map(([n]) => n));
   return (post: { tags: string[]; text: string; file: string }) => {
     const words = [...post.tags, ...`${post.file.replace(/\.\w+$/, "")} ${post.text}`.split(/[\s,;:|()[\]{}<>"'“”+&]+/).slice(0, 220)];
     const found = new Map<string, Vehicle>();
     let family = false;
     for (const w of words) for (const part of [w, ...w.split("_").map((_, i, a) => a.slice(i, i + 2).join(""))]) { const p = plain(part), v = names.get(p); if (v) found.set(v.id, v); else if (families.has(p)) family = true; }
+    // The names of tanks are often two or three words: "Leopard 2A6", "Tiger II (H)".
+    for (let i = 0; i < words.length; i++) for (const n of [2, 3]) { const p = plain(words.slice(i, i + n).join("")); if (tanks.has(p)) found.set(names.get(p)!.id, names.get(p)!); }
     return { list: [...found.values()], likely: found.size > 0 || family };
   };
 }

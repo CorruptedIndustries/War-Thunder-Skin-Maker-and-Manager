@@ -73,15 +73,17 @@ fn smaller(top: &(usize, usize, Vec<u8>), format: &[u8; 4]) -> Option<Vec<(usize
 }
 
 impl Index {
-    /// Aircraft packs first; `everything` adds the shared packs (weapons, pylons) at the cost of a longer scan.
+    /// Vehicles' packs first; `everything` adds the shared packs (weapons, pylons) at the cost of a longer scan.
     pub fn build(root: &Path, everything: bool) -> Self {
         let mut list = Vec::new();
         if everything {
             packs(&root.join("content"), &mut list);
             packs(&root.join("content.hq"), &mut list);
         } else {
-            packs(&root.join("content/base/res/aircrafts"), &mut list);
-            packs(&root.join("content.hq/hq_tex/res/hq_tex_aircrafts"), &mut list);
+            for kind in ["aircrafts", "tanks"] {
+                packs(&root.join("content/base/res").join(kind), &mut list);
+                packs(&root.join(format!("content.hq/hq_tex/res/hq_tex_{kind}")), &mut list);
+            }
         }
         let all: Vec<_> = list.into_par_iter().filter_map(|p| directory(&p).ok().map(|t| (p, t))).collect();
         let mut best: HashMap<String, Found> = HashMap::new();

@@ -1,5 +1,5 @@
 //! A vehicle's model as one buffer the editor can hand to the GPU.
-use crate::{Error, Result};
+use crate::{catalog::is_hidden, Error, Result};
 use dagor::{anim, blk::{Block, Value}, grp, model, skeleton};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -22,6 +22,12 @@ fn is_effect(class: &str) -> bool {
 
 /// Glass that shows a texture: the game draws it solid where the texture's alpha is full, and clear where it is empty.
 const PANE: &str = "dynamic_masked_glass_chrome";
+
+/// What is painted as the game paints tanks: a camouflage that repeats over the whole vehicle, laid on where the alpha of its own texture is full.
+fn camouflaged(class: &str) -> bool { matches!(class, "dynamic_masked_tank" | "dynamic_masked_track" | "dynamic_tank_net_atest") }
+
+/// Aerials reach two metres into the air; a picture of a tank is not fitted to those.
+fn is_aerial(node: &str) -> bool { node.contains("antenna") }
 
 /// `f_16a_block_10` and `f_16d_barak` are one family: letters, then the first number.
 fn family(model: &str) -> &str {
@@ -72,13 +78,23 @@ fn param(params: &str, key: &str) -> Option<f32> {
 }
 
 #[derive(Serialize)]
-struct Part { node: String, start: usize, count: usize }
+struct Part { node: String, start: usize, count: usize,
+    /// Painted with the rest, but not on this vehicle.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool }
 
 #[derive(Serialize)]
 struct Set {
     /// Colour texture this geometry shows, without the trailing `*`. Empty for glass.
     texture: String,
     normal: String,
+    /// The camouflage it wears between what is painted, its coordinates for that, and how much of the sky each place sees. Tanks only.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    camo: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camo_uv: Option<usize>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    ao: String,
     /// Used by several unrelated aircraft.
     shared: bool,
     /// Alpha cuts holes (mesh grilles).
@@ -109,10 +125,13 @@ struct Header { model: String, min: [f32; 3], max: [f32; 3], sets: Vec<Set>,
     #[serde(skip_serializing_if = "Option::is_none")]
     eye: Option<[f32; 3]>,
     /// Whether the wheels can come out.
-    gear: bool }
+    gear: bool,
+    /// It stands on the ground by itself, and is painted over a camouflage.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tank: bool }
 
 #[derive(Default)]
-struct Build { pos: Vec<[f32; 3]>, nrm: Vec<[f32; 3]>, down: Vec<[f32; 3]>, down_nrm: Vec<[f32; 3]>, moved: bool, uv: Vec<[f32; 2]>, parts: BTreeMap<String, Vec<u32>> }
+struct Build { pos: Vec<[f32; 3]>, nrm: Vec<[f32; 3]>, down: Vec<[f32; 3]>, down_nrm: Vec<[f32; 3]>, moved: bool, uv: Vec<[f32; 2]>, camo: Vec<[f32; 2]>, parts: BTreeMap<String, Vec<u32>> }
 
 /// Into the aircraft's space, for a right-handed viewer. The engine is left-handed: without this every marking reads backwards.
 fn place(w: &skeleton::Mat4, p: &[f32; 3], n: &[f32; 3]) -> ([f32; 3], [f32; 3]) {
@@ -125,7 +144,7 @@ fn place(w: &skeleton::Mat4, p: &[f32; 3], n: &[f32; 3]) -> ([f32; 3], [f32; 3])
 impl Models {
     pub fn index(root: &Path) -> Result<Self> {
         let res = root.join("content/base/res");
-        let mut packs: Vec<PathBuf> = std::fs::read_dir(res.join("aircrafts"))?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "grp")).collect();
+        let mut packs: Vec<PathBuf> = std::fs::read_dir(res.join("aircrafts"))?.chain(std::fs::read_dir(res.join("tanks")).into_iter().flatten()).flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "grp")).collect();
         packs.extend(["heliaircrafts.grp", "aircrafts.grp"].map(|n| res.join(n)).into_iter().filter(|p| p.is_file()));
         Self::of(packs, &res)
     }
@@ -146,10 +165,11 @@ impl Models {
         let mut places = HashMap::new();
         for (pack, dir) in dirs {
             for e in dir.into_iter().filter(|e| matches!(e.class, grp::CLASS_DYN_MODEL | grp::CLASS_SKELETON | grp::CLASS_ANIMATION)) {
-                places.insert(e.name, Place { pack: pack.clone(), offset: e.offset, size: e.size });
+                // Packs write some models with capitals (`stug_40_ausf_G`), settings name them without: the game does not tell them apart.
+                places.insert(e.name.to_lowercase(), Place { pack: pack.clone(), offset: e.offset, size: e.size });
             }
         }
-        let desc: HashMap<String, Block> = desc?.blocks.into_iter().filter(|b| places.contains_key(&b.name)).map(|b| (b.name.clone(), b)).collect();
+        let desc: HashMap<String, Block> = desc?.blocks.into_iter().map(|b| (b.name.to_lowercase(), b)).filter(|(n, _)| places.contains_key(n)).collect();
         let mut users: HashMap<String, HashSet<String>> = HashMap::new();
         for (model, b) in &desc {
             for (_, v) in b.block("tex").map(|t| t.params.as_slice()).unwrap_or_default() {
@@ -175,12 +195,13 @@ impl Models {
 
     /// `[u32 header length][JSON header][padding to 4][binary]`.
     /// `detail` 0 is the finest; small pictures do with less.
-    pub fn buffer(&self, name: &str, detail: usize) -> Result<Vec<u8>> { self.pack(name, detail, None) }
+    /// `hidden` names parts that this vehicle does not have.
+    pub fn buffer(&self, name: &str, detail: usize, hidden: &[String]) -> Result<Vec<u8>> { self.pack(name, detail, None, hidden) }
 
     /// A cockpit, which has one level of detail and brings the outside of the aircraft as the pilot sees it. `eye` is in the game's space.
-    pub fn inside(&self, name: &str, eye: [f32; 3]) -> Result<Vec<u8>> { self.pack(name, 0, Some([eye[0], eye[1], -eye[2]])) }
+    pub fn inside(&self, name: &str, eye: [f32; 3]) -> Result<Vec<u8>> { self.pack(name, 0, Some([eye[0], eye[1], -eye[2]]), &[]) }
 
-    fn pack(&self, name: &str, detail: usize, eye: Option<[f32; 3]>) -> Result<Vec<u8>> {
+    fn pack(&self, name: &str, detail: usize, eye: Option<[f32; 3]>, hidden: &[String]) -> Result<Vec<u8>> {
         let nodes = skeleton::parse(&self.read(&format!("{name}_skeleton"))?)?;
         let m = model::parse(&self.read(name)?, self.desc.get(name))?;
         // Folded is how the model is stored, and how it is painted: in flight every door is shut.
@@ -204,7 +225,8 @@ impl Models {
             }
         }
 
-        let mut sets: BTreeMap<(String, String, String, String), Build> = BTreeMap::new();
+        let tank = m.materials.iter().any(|m| camouflaged(&m.class));
+        let mut sets: BTreeMap<(String, String, String, String, [String; 2]), Build> = BTreeMap::new();
         let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
         for r in &lod.rigids {
             // A part without a node is a helper the engine never draws in place.
@@ -219,12 +241,11 @@ impl Models {
                 let name = mat.textures.first().map(plain).unwrap_or_default();
                 if let Some(same) = main.get(&(name.clone(), cut(&mat))) { mat = (*same).clone(); }
                 let glass = mat.class.contains("glass") && !(eye.is_some() && mat.class == PANE);
-                let key = (if glass { String::new() } else { name }, bump(&mat), mat.class.clone(), mat.params.clone());
-                let b = sets.entry(key).or_default();
+                let b = sets.entry(named(&mat, if glass { String::new() } else { name })).or_default();
                 let base = b.pos.len() as u32;
                 for ((p, n), t) in mesh.positions.iter().zip(&mesh.normals).zip(&mesh.uvs) {
                     let (q, v) = place(up, p, n);
-                    for k in 0..3 { min[k] = min[k].min(q[k]); max[k] = max[k].max(q[k]); }
+                    if !(tank && (is_aerial(&r.node) || is_hidden(hidden, &r.node))) { for k in 0..3 { min[k] = min[k].min(q[k]); max[k] = max[k].max(q[k]); } }
                     b.pos.push(q);
                     b.nrm.push(v);
                     if let Some(d) = down {
@@ -237,13 +258,39 @@ impl Models {
                 }
                 // Mirroring turns triangles inside out; swapping two corners turns them back.
                 b.parts.entry(r.node.clone()).or_default().extend(mesh.indices.chunks_exact(3).flat_map(|t| [t[0] + base, t[2] + base, t[1] + base]));
+                b.camo.extend(camo_places(&mat, &mesh));
+            }
+        }
+        // Tracks, tow ropes and aerials bend, so several nodes hold them at once. Standing still they are as they were made.
+        if tank {
+            let look = self.desc.get(name).map(model::skin_materials).unwrap_or_default();
+            for s in m.skins.get(detail.min(m.skins.len().saturating_sub(1))).into_iter().flatten() {
+                let node = if s.node.is_empty() { s.bones.first().map(|b| b.0.clone()).unwrap_or_default() } else { s.node.clone() };
+                // Aerials are called `skin`; what holds them says what they are.
+                let apart = is_aerial(&node) || s.bones.iter().any(|b| is_aerial(&b.0)) || is_hidden(hidden, &node);
+                for e in &s.elems {
+                    let mat = look.get(e.material).cloned().unwrap_or_default();
+                    if is_effect(&mat.class) { continue }
+                    let mesh = m.posed(s, e, &|n| world.get(n).map(|&i| nodes[i].world))?;
+                    let b = sets.entry(named(&mat, mat.textures.first().map(plain).unwrap_or_default())).or_default();
+                    let base = b.pos.len() as u32;
+                    for ((p, n), t) in mesh.positions.iter().zip(&mesh.normals).zip(&mesh.uvs) {
+                        let (q, v) = place(&skeleton::IDENTITY, p, n);
+                        if !apart { for k in 0..3 { min[k] = min[k].min(q[k]); max[k] = max[k].max(q[k]); } }
+                        b.pos.push(q);
+                        b.nrm.push(v);
+                        b.uv.push(*t);
+                    }
+                    b.parts.entry(node.clone()).or_default().extend(mesh.indices.chunks_exact(3).flat_map(|t| [t[0] + base, t[2] + base, t[1] + base]));
+                    b.camo.extend(camo_places(&mat, &mesh));
+                }
             }
         }
 
         let mut bin: Vec<u8> = Vec::new();
         let floats = |bin: &mut Vec<u8>, it: &mut dyn Iterator<Item = f32>| { let at = bin.len(); it.for_each(|f| bin.extend(f.to_le_bytes())); at };
         let mut out = Vec::new();
-        for ((texture, normal, class, params), b) in sets {
+        for ((texture, normal, class, params, [camo, ao]), b) in sets {
             let position = floats(&mut bin, &mut b.pos.iter().flatten().copied());
             let norm = floats(&mut bin, &mut b.nrm.iter().flatten().copied());
             let uv = floats(&mut bin, &mut b.uv.iter().flatten().copied());
@@ -251,20 +298,38 @@ impl Models {
             let (index, mut parts, mut n) = (bin.len(), Vec::new(), 0);
             for (node, idx) in b.parts {
                 idx.iter().for_each(|i| bin.extend(i.to_le_bytes()));
-                parts.push(Part { node, start: n, count: idx.len() });
+                let hidden = is_hidden(hidden, &node);
+                parts.push(Part { node, start: n, count: idx.len(), hidden });
                 n += idx.len();
             }
+            let camo_uv = (!camo.is_empty()).then(|| floats(&mut bin, &mut b.camo.iter().flatten().copied()));
             let (shared, blend) = (self.shared.contains(&texture), class == "dynamic_alpha_blend");
             let kind = if class.starts_with("dynamic_mfd") { "screen" } else if class == "dynamic_mirror" { "mirror" } else { "" };
-            out.push(Set { texture, normal, shared, blend, pane: eye.is_some() && class == PANE, kind, cutout: param(&params, "atest").is_some_and(|v| v > 0.), opacity: param(&params, "opacity").unwrap_or(0.3), vertices: b.pos.len(), indices: n, position, norm, uv, index, down, parts });
+            out.push(Set { texture, normal, camo, camo_uv, ao, shared, blend, pane: eye.is_some() && class == PANE, kind, cutout: param(&params, "atest").is_some_and(|v| v > 0.), opacity: param(&params, "opacity").unwrap_or(0.3), vertices: b.pos.len(), indices: n, position, norm, uv, index, down, parts });
         }
-        let mut head = serde_json::to_vec(&Header { model: name.into(), min, max, eye, gear: out_.is_some(), sets: out })?;
+        let mut head = serde_json::to_vec(&Header { model: name.into(), min, max, eye, gear: out_.is_some(), tank, sets: out })?;
         head.resize(head.len().next_multiple_of(4), b' ');
         let mut all = (head.len() as u32).to_le_bytes().to_vec();
         all.extend(head);
         all.extend(bin);
         Ok(all)
     }
+}
+
+/// What makes two pieces one part: the same textures, drawn the same way. On a tank only the cut counts of all its settings, or the hull would fall into two.
+fn named(mat: &model::Material, texture: String) -> (String, String, String, String, [String; 2]) {
+    let plain = |t: Option<&Option<String>>| t.and_then(|t| t.as_deref()).map(|t| t.trim_end_matches('*').to_string()).unwrap_or_default();
+    let normal = (1..mat.textures.len()).map(|i| plain(mat.textures.get(i))).find(|t| t.ends_with("_n")).unwrap_or_default();
+    let camo = camouflaged(&mat.class);
+    let params = if camo { mat.params.lines().map(str::trim).filter(|l| l.starts_with("atest=")).collect() } else { mat.params.clone() };
+    let ao = if camo || mat.class.starts_with("dynamic_tank") { Some(plain(mat.textures.get(3))).filter(|t| t.ends_with("_ao")).unwrap_or_default() } else { String::new() };
+    (texture, normal, mat.class.clone(), params, [if camo { plain(mat.textures.get(1)) } else { String::new() }, ao])
+}
+
+/// Where each corner lies in the camouflage.
+fn camo_places<'a>(mat: &model::Material, mesh: &'a model::Mesh) -> impl Iterator<Item = [f32; 2]> + 'a {
+    let own = !mesh.more[0].is_empty();
+    (0..if camouflaged(&mat.class) { mesh.uvs.len() } else { 0 }).map(move |i| if own { mesh.more[0][i] } else { mesh.uvs[i] })
 }
 
 pub fn pack_directory(p: &Path) -> Result<Vec<grp::Entry>> {

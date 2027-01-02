@@ -60,7 +60,7 @@ impl Shelf {
     fn all(&self) -> Vec<(String, Vec<u8>)> { skins::scan(&self.root).iter().flat_map(|s| s.files.iter().map(|f| { let n = format!("{}/{}", s.id, f.name); let d = self.read(&n); (n, d) }).collect::<Vec<_>>()).collect() }
 }
 fn targets(p: &Plan) -> Vec<Target> { p.skins.iter().map(|s| Target { id: s.id.clone(), signature: s.signature.clone() }).collect() }
-fn named(pairs: &[(&str, &str)]) -> String { textblk::write(&pairs.iter().map(|(f, t)| textblk::Replace { from: f.to_string(), to: t.to_string() }).collect::<Vec<_>>()) }
+fn named(pairs: &[(&str, &str)]) -> String { textblk::write(&pairs.iter().map(|(f, t)| textblk::Replace { from: f.to_string(), to: t.to_string(), ..Default::default() }).collect::<Vec<_>>()) }
 
 #[test]
 fn blocks_decode_the_same_after_recoding() {

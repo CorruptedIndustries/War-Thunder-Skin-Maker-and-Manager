@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Vehicle } from "../api.ts";
-import { CELL, pictureOf, rating, ROMAN, useFlags, useNations, useSheet, type Sheet } from "../fleet.ts";
+import { CELL, isTank, KINDS, pictureOf, rating, ROMAN, useFlags, useNations, useSheet, type Sheet } from "../fleet.ts";
 import { useText } from "../i18n.ts";
 import { keep, kept, useApp } from "../state.ts";
 import { layout, plain, type Node } from "../tree.ts";
@@ -67,7 +67,7 @@ function Facts({ v }: { v: Vehicle }) {
   const t = useText(), flags = useFlags(), f = useApp((s) => s.facts), loading = useApp((s) => !!s.progress), size = useApp((s) => Math.max(0, ...s.parts.filter((p) => p.role === "body").map((p) => p.size)));
   const [open, setOpen] = useState(() => kept("card", true)), star = useApp((s) => s.favourites.includes(v.id)), favour = useApp((s) => s.favour);
   const m = (n?: number) => (n && !loading ? `${n.toFixed(1)} m` : "–");
-  const rows: [string, string][] = [[t("length"), m(f?.length)], [t("span"), m(f?.span)], [t("height"), m(f?.height)], [t("texture"), size && !loading ? `${size} px` : "–"]];
+  const rows: [string, string][] = [[t("length"), m(f?.length)], [t(f?.tank ? "width" : "span"), m(f?.span)], [t("height"), m(f?.height)], [t("texture"), size && !loading ? `${size} px` : "–"]];
   return (
     <aside className="vehicle" data-open={open}>
       <h1><button type="button" className="fold" aria-expanded={open} aria-label={v.name} onClick={() => { keep("card", !open); setOpen(!open); }}><Icon name="chevron" size={16} /></button><span>{v.name}</span><button type="button" className="fold" aria-label={t("favourite")} aria-pressed={star} onClick={() => favour(v.id)}><Icon name={star ? "starOn" : "star"} size={16} /></button></h1>
@@ -128,7 +128,7 @@ export function HangarScreen() {
     return () => window.removeEventListener("keydown", key);
   }, [tree, query, pick, lineup]);
 
-  const kinds = [["aviation", t("aviation")], ["helicopters", t("helicopters")]] as const;
+  const kinds = KINDS.map(([k, word]) => [k, t(word)] as const);
   return (
     <main className="browse hangar">
       {pick && <div className="battle"><button type="button" className="battle-button" onClick={() => void useApp.getState().paint(pick)}><Palette />{t("paintIt")}</button><p>{pick.short} ({t("br")} {rating(pick.br[1])})</p></div>}
@@ -155,7 +155,7 @@ export function HangarScreen() {
         </div>
         <footer>
           <div role="tablist">{kinds.map(([k, label]) => <button key={k} type="button" role="tab" className="tab" aria-selected={kind === k} onClick={() => go(nation, k)}>{label}</button>)}</div>
-          <div className="footer-end">{pick && <ViewTools bare name={pick.short} />}<Weather /></div>
+          <div className="footer-end">{pick && <ViewTools bare name={pick.short} tank={isTank(pick)} />}<Weather /></div>
         </footer>
       </section>
     </main>

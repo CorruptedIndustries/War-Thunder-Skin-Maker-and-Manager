@@ -77,6 +77,8 @@ pub struct Model {
 /// A part held by several nodes at once.
 #[derive(Debug, Default)]
 pub struct Skin {
+    /// Its own name, which is not one of the nodes that hold it: `track_l`.
+    pub node: String,
     pub elems: Vec<Elem>,
     /// The nodes, each with the matrix that takes a vertex into its space (three columns and a place).
     pub bones: Vec<(String, [f32; 12])>,
@@ -165,10 +167,10 @@ fn skins(r: &mut Reader, lods: &[Lod], names: &[(u16, String)]) -> Result<Skins>
     let mut z = Reader::new(&raw);
     let mut out = Vec::new();
     for l in lods {
-        z.take(4 * l.skins)?;
+        let own = (0..l.skins).map(|_| z.u32()).collect::<Result<Vec<_>>>()?;
         let sizes = (0..l.skins).map(|_| Ok(z.u64()? as u32)).collect::<Result<Vec<_>>>()?;
         let mut parts = Vec::new();
-        for size in sizes {
+        for (size, own) in sizes.into_iter().zip(own) {
             let size = if size == u32::MAX { z.u32()? } else { size };
             let d = Reader::new(z.take((size & 0x3fff_ffff) as usize)?);
             let ((org, bones), (tabs, tabs_n), ids, mats) = (d.tab_at(0)?, d.tab_at(16)?, d.u32_at(32)? as usize, d.u32_at(40)? as usize);
@@ -180,7 +182,8 @@ fn skins(r: &mut Reader, lods: &[Lod], names: &[(u16, String)]) -> Result<Skins>
                 Ok((names.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_default(), m))
             }).collect::<Result<Vec<_>>>()?;
             let tables = (0..tabs_n).map(|t| { let (at, n) = d.tab_at(tabs + t * 16)?; Ok((d.u32_at(mats + t * 8)? as usize, (0..n).map(|i| Ok(d.u16_at(at + i * 2)? as usize)).collect::<Result<Vec<_>>>()?)) }).collect::<Result<Vec<_>>>()?;
-            parts.push(Skin { elems: elem_list(&d, 56)?, bones, tables });
+            let node = names.iter().find(|(i, _)| *i as u32 == own).map(|(_, n)| n.clone()).unwrap_or_default();
+            parts.push(Skin { node, elems: elem_list(&d, 56)?, bones, tables });
         }
         out.push(parts);
     }

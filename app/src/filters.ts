@@ -4,7 +4,9 @@ import type { Choice, Lists } from "./api.ts";
 /** By the site's names for them. Each narrows only those after it. */
 export const KEYS = ["vehicleCountry", "vehicleType", "vehicleClass", "vehicle"] as const;
 export type Key = (typeof KEYS)[number];
-/** What is chosen; empty is any. The type is two things more: empty is aircraft and helicopters, `all` every vehicle. */
+/** What the app has in 3D. */
+export const SHOWN = ["aircraft", "helicopter", "tank"];
+/** What is chosen; empty is any. The type is two things more: empty is everything the app can show, `all` every vehicle. */
 export type Only = Record<Key, string>;
 export const NONE: Only = { vehicleCountry: "", vehicleType: "", vehicleClass: "", vehicle: "" };
 
@@ -16,7 +18,7 @@ function fits(c: Choice, only: Only, tagged: boolean): boolean {
     const needs = c.dep?.[k], is = k === "vehicleType" ? typeShown(only, tagged) : only[k];
     if (!needs || is === "all") return true;
     if (is) return needs.includes(is);
-    return k !== "vehicleType" || needs.includes("aircraft") || needs.includes("helicopter");
+    return k !== "vehicleType" || SHOWN.some((t) => needs.includes(t));
   });
 }
 
@@ -46,9 +48,9 @@ export function mentions(tags: string[], post: { text: string; file: string }) {
   return tags.some((t) => said.includes(fold(t)));
 }
 
-/** The site cannot be asked for aircraft and helicopters at once, so the app picks them out itself, unless the search
+/** The site cannot be asked for aircraft and tanks at once, so the app picks them out itself, unless the search
     already says what it is about. */
-export const picksAircraft = (only: Only, tagged: boolean) => !tagged && !only.vehicleType && !only.vehicleClass && !only.vehicle;
+export const picksShown = (only: Only, tagged: boolean) => !tagged && !only.vehicleType && !only.vehicleClass && !only.vehicle;
 
 /** For searching a long list, in any alphabet. */
 export const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "");

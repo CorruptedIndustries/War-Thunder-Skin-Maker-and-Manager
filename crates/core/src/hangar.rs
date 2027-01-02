@@ -119,7 +119,7 @@ impl Hangars {
         Ok(json!({
             "hangar": name, "level": h.level,
             "time": s.block("env").and_then(|e| e.str("env")).and_then(|t| t.parse::<f32>().ok()),
-            "aircraft": h.place("aircraft").map(|p| p.1), "heavy": h.place("heavy_aircraft").map(|p| p.1),
+            "aircraft": h.place("aircraft").map(|p| p.1), "heavy": h.place("heavy_aircraft").map(|p| p.1), "tank": h.place("tank").map(|p| p.1),
             "camera": pick(s, &["fov", "fovRange", "spheroidFov", "cameraTargetPos", "cameraRelativePos", "defaultDir", "vertRange", "minCamAlt", "cameraPlanes", "yScale", "objectSphereAirplaneYFactor", "additionalHangarCameraBias"]),
             "dof": starting(s, "dof_"), "tone": starting(&vars, "tonemap"), "shader": starting(&vars, ""),
             "weather": pick(&h.rules, &["weatherPreset", "weatherTypes", "water_level", "puddlesPowerScale", "puddlesSpread", "puddlesSeed", "wetnessPowerScale", "mudMul"]),

@@ -32,35 +32,60 @@ function lighting() {
   return pars;
 }
 
+/**
+ * How the game paints a tank (Dagor's `rt_surface_params.dshl`): the tank's own texture is metal, rubber and dust, and its alpha says how
+ * much camouflage is left on it. A skin lies over both, and covers what is worn as far as its own alpha goes. `worn` is how much of a place
+ * is painted in the end; the paint is darker where the tank's own texture had little of it, which is in the corners.
+ */
+export const TANK = `
+  vec3 toLight(vec3 c) { return mix(pow((c + .055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(.04045)))); }
+  vec3 toScreen(vec3 c) { return mix(1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, c * 12.92, vec3(lessThanEqual(c, vec3(.0031308)))); }
+  float corner(float own) { float s = min(1., own + .25); s *= s; return mix(.5, 1., s * s); }`;
+/**
+ * How often the camouflage repeats over one unit of its coordinates with the game's sliders where they are at first: `2 / scale` in the engine.
+ * Measured in a picture of the game too: 2.02, not turned and not moved.
+ */
+export const REPEAT = 2;
+export type Under = { own: Texture; camo: Texture; ao?: Texture | null };
+
 /** Colour comes from the painter, the rest from the game's packed texture or from the painter's copy of it. */
-export function skinMaterial(map: Texture, packed: Texture | null, set: PartSet) {
+export function skinMaterial(map: Texture, packed: Texture | null, set: PartSet, under?: Under) {
   const m = new MeshStandardMaterial({ metalness: 0, roughness: 0.6, side: DoubleSide, transparent: set.blend, depthWrite: !set.blend });
   if (set.blend) keepShare(m);
-  const u = { uSkin: { value: map }, uPacked: { value: packed } };
+  const u = { uSkin: { value: map }, uPacked: { value: packed }, uOwn: { value: under?.own ?? null }, uCamo: { value: under?.camo ?? null }, uAo: { value: under?.ao ?? null } };
   m.userData = u;
-  m.defines = { USE_UV: "", ...(packed ? { HAS_PACKED: "" } : {}), ...(set.cutout ? { CUTOUT: "" } : {}), ...(set.blend ? { BLEND: "" } : {}) };
+  m.defines = { USE_UV: "", ...(packed ? { HAS_PACKED: "" } : {}), ...(set.cutout ? { CUTOUT: "" } : {}), ...(set.blend ? { BLEND: "" } : {}), ...(under ? { TANK: "" } : {}), ...(under?.ao ? { HAS_AO: "" } : {}) };
   m.customProgramCacheKey = () => "skin";
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
+    if (under) s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 camo; varying vec2 vCamo;").replace("#include <uv_vertex>", `#include <uv_vertex>\nvCamo = (camo - .5) * ${REPEAT.toFixed(3)} + .5;`);
     s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", `#include <common>\n${SHARED}`)
+      .replace("#include <common>", `#include <common>\n${SHARED}\nuniform sampler2D uOwn; uniform sampler2D uCamo; uniform sampler2D uAo;\n#ifdef TANK\nvarying vec2 vCamo;\n#endif\nfloat worn = 0.; float dull = 0.; ${TANK}`)
       .replace("#include <lights_physical_pars_fragment>", lighting())
       .replace("#include <map_fragment>", `vec4 texel = texture2D(uSkin, vUv); vec3 skin = texel.rgb;
-        #ifdef CUTOUT
+        #if defined(CUTOUT) && !defined(TANK)
           if (texel.a < .5) discard;
         #endif
         #ifdef BLEND
           diffuseColor.a = texel.a;
         #endif
-        diffuseColor.rgb = mix(pow((skin + .055) / 1.055, vec3(2.4)), skin / 12.92, vec3(lessThanEqual(skin, vec3(.04045))));
+        diffuseColor.rgb = toLight(skin);
+        #ifdef TANK
+          vec4 own = texture2D(uOwn, vUv), pattern = texture2D(uCamo, vCamo);
+          #ifdef CUTOUT
+            if (own.a < .5) discard;
+          #endif
+          worn = mix(own.a, 1., texel.a); dull = pattern.a;
+          diffuseColor.rgb = mix(toLight(own.rgb), mix(toLight(pattern.rgb), toLight(min(skin / max(texel.a, 1e-3), 1.)), texel.a) * corner(own.a), worn);
+        #endif
         float paintLum = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)); paintLight = min(1., paintLum * 25.) * .9 + .1;`)
       .replace("#include <roughnessmap_fragment>", `float roughnessFactor = roughness;
         #ifdef HAS_PACKED
-          vec4 packed_ = texture2D(uPacked, vUv); roughnessFactor = 1. - packed_.r;
+          vec4 packed_ = texture2D(uPacked, vUv); roughnessFactor = 1. - mix(packed_.r, (packed_.r + dull) * .5, worn);
         #endif`)
       .replace("#include <metalnessmap_fragment>", `float metalnessFactor = metalness;
         #ifdef HAS_PACKED
-          metalnessFactor = 1. - (1. - packed_.b) * (1. - packed_.b);
+          float metal = packed_.b * (1. - worn * worn * worn * worn); metalnessFactor = 1. - (1. - metal) * (1. - metal);
         #endif`)
       .replace("#include <normal_fragment_maps>", `
         #ifdef HAS_PACKED
@@ -68,7 +93,12 @@ export function skinMaterial(map: Texture, packed: Texture | null, set: PartSet)
           normal = normalize(frame(normal, -vViewPosition, vUv) * tn);
         #endif`)
       // Painted black at the bottom of a hatch: no sky gets there either.
-      .replace("#include <aomap_fragment>", "#include <aomap_fragment>\n{ float deep = min(1., paintLum * 100.); reflectedLight.indirectDiffuse *= deep; reflectedLight.indirectSpecular *= deep; }");
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>
+        { float deep = min(1., paintLum * 100.);
+          #ifdef HAS_AO
+            deep *= texture2D(uAo, vUv).r;
+          #endif
+          reflectedLight.indirectDiffuse *= deep; reflectedLight.indirectSpecular *= deep; }`);
   };
   return m;
 }

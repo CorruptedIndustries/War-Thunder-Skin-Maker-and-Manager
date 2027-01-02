@@ -107,7 +107,12 @@ impl Api {
             "vehicles" => ok(serde_json::to_value(&*self.game()?.vehicles(a["language"].as_str().unwrap_or("English"))?)?),
             "flags" => ok(json!(pictures::flags(&self.game()?.root)?)),
             "pictures" => Ok(Reply::Bytes(pictures::sheet(&self.game()?.root, &serde_json::from_value::<Vec<String>>(a["ids"].clone())?)?)),
-            "mesh" => Ok(Reply::Bytes(self.game()?.models()?.buffer(str(a, "model")?, a["detail"].as_u64().unwrap_or(0) as usize)?)),
+            "mesh" => {
+                let g = self.game()?;
+                let list = match a["vehicle"].as_str() { Some(_) => Some(g.vehicles(a["language"].as_str().unwrap_or("English"))?), None => None };
+                let hidden = list.as_ref().and_then(|l| l.iter().find(|v| Some(v.id.as_str()) == a["vehicle"].as_str())).map(|v| v.hidden.as_slice()).unwrap_or_default();
+                Ok(Reply::Bytes(g.models()?.buffer(str(a, "model")?, a["detail"].as_u64().unwrap_or(0) as usize, hidden)?))
+            }
             "cockpit" => Ok(Reply::Bytes(self.game()?.cockpit(str(a, "vehicle")?, str(a, "model")?)?)),
             "texture" => { let n = str(a, "name")?; Ok(Reply::Bytes(self.game()?.textures(n)?.read(n)?)) }
 
@@ -180,14 +185,23 @@ impl Api {
                 let mut s = self.staging.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(s) = s.as_mut() else { return user("Start the export again.") };
                 let n = |k: &str| a[k].as_u64().unwrap_or(0) as usize;
-                ok(json!({ "bytes": s.add(str(a, "texture")?, body, n("width"), n("height"), a["surface"] == json!(true))? }))
+                ok(json!({ "bytes": s.add(str(a, "texture")?, body, n("width"), n("height"), a["surface"] == json!(true), a["over"] == json!(true))? }))
             }
             // Textures of the skin that was painted over, as they are.
             "export_keep" => {
                 let root = self.shelf(a)?;
                 let mut s = self.staging.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(s) = s.as_mut() else { return user("Start the export again.") };
-                for (from, to) in serde_json::from_value::<Vec<(String, String)>>(a["files"].clone())? { s.keep(&from, &skins::file(&root, str(a, "skin")?, &to)?)?; }
+                for r in serde_json::from_value::<Vec<crate::textblk::Replace>>(a["files"].clone())? { s.keep(&r.from, &skins::file(&root, str(a, "skin")?, &r.to)?, &r.slot)?; }
+                ok(json!(true))
+            }
+            // The game's own camouflage, for what is left of it between the paint.
+            "export_camo" => {
+                let (g, name) = (self.game()?, str(a, "texture")?);
+                let chain = g.textures(a["from"].as_str().unwrap_or(name))?.chain(a["from"].as_str().unwrap_or(name), 4096)?;
+                let mut s = self.staging.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(s) = s.as_mut() else { return user("Start the export again.") };
+                s.pin(name, &chain)?;
                 ok(json!(true))
             }
             "export_install" => {
